@@ -24,3 +24,5 @@ Exploits/kfd/kfd.framework/kfd
 TrollStoreLite-Fork/**/.theos/
 scripts/tt_paths.json
 '
+
+__pycache__/

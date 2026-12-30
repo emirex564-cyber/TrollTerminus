@@ -18,6 +18,58 @@ def all_header_dirs():
             if f.endswith('.h'): dirs.add(root)
     return sorted(dirs)
 
+
+def compile_strings_to_binary(path):
+    """Parse an old-style .strings file and rewrite it as a binary plist (what Xcode's builtin-copyStrings does)."""
+    src = open(path, encoding='utf-8').read()
+    i, n = 0, len(src)
+    def skip():
+        nonlocal i
+        while i < n:
+            if src[i] in ' \t\r\n':
+                i += 1
+            elif src.startswith('//', i):
+                j = src.find('\n', i); i = n if j < 0 else j + 1
+            elif src.startswith('/*', i):
+                j = src.find('*/', i)
+                if j < 0: raise ValueError('unterminated comment')
+                i = j + 2
+            else:
+                break
+    def quoted():
+        nonlocal i
+        if src[i] != '"': raise ValueError('expected quote at %d: %r' % (i, src[i:i+40]))
+        i += 1; out = []
+        while i < n:
+            c = src[i]
+            if c == '\\':
+                e = src[i+1]
+                if e == 'n': out.append('\n')
+                elif e == 't': out.append('\t')
+                elif e == 'r': out.append('\r')
+                elif e == 'u' and i+5 < n and all(x in '0123456789abcdefABCDEF' for x in src[i+2:i+6]):
+                    out.append(chr(int(src[i+2:i+6], 16))); i += 6; continue
+                else: out.append(e)
+                i += 2; continue
+            if c == '"':
+                i += 1; return ''.join(out)
+            out.append(c); i += 1
+        raise ValueError('unterminated string')
+    d = {}
+    while True:
+        skip()
+        if i >= n: break
+        k = quoted(); skip()
+        if src[i] != '=': raise ValueError('expected = at %d: %r' % (i, src[i:i+40]))
+        i += 1; skip()
+        v = quoted(); skip()
+        if src[i] != ';': raise ValueError('expected ; at %d: %r' % (i, src[i:i+40]))
+        i += 1
+        d[k] = v
+    with open(path, 'wb') as f:
+        plistlib.dump(d, f, fmt=plistlib.FMT_BINARY)
+    return len(d)
+
 def build_app():
     name='Dopamine'
     settings=settings_for(name)
@@ -61,8 +113,8 @@ def build_app():
       'CFBundleName':'TrollTerminus Installer',
       'CFBundleLocalizations':['en'],
       'CFBundlePackageType':'APPL',
-      'CFBundleShortVersionString':'1.2',
-      'CFBundleVersion':'3',
+      'CFBundleShortVersionString':'1.2.1',
+      'CFBundleVersion':'4',
       'LSRequiresIPhoneOS':True,
       'MinimumOSVersion':'15.0',
       'UIDeviceFamily':[1,2],
@@ -118,6 +170,14 @@ def build_app():
             ep = os.path.join(appdir, entry)
             if os.path.isdir(ep): shutil.rmtree(ep)
             else: os.remove(ep)
+
+    # ---- compile en.lproj/Localizable.strings to a binary plist (validates it too) ----
+    lp = os.path.join(appdir, 'en.lproj', 'Localizable.strings')
+    if os.path.exists(lp):
+        try:
+            print('compiled Localizable.strings:', compile_strings_to_binary(lp), 'keys')
+        except Exception as e:
+            raise SystemExit('Localizable.strings failed to compile: %s' % e)
 
     # ---- TrollTerminus branding + embedded TrollStore Lite ----
     for f in sorted(os.listdir(ROOT+'/Branding')):
