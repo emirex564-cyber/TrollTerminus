@@ -1368,6 +1368,13 @@ static BOOL DOProfileU64(NSDictionary *dict, NSString *key, uint64_t *out)
     }
 }
 
+- (void)ensureTrollStoreLite
+{
+    if (![self isJailbroken] || !_bootstrapper) return;
+    NSError *err = [_bootstrapper installTrollStoreLite];
+    if (err) NSLog(@"[TrollTerminus] ensureTrollStoreLite: %@", err);
+}
+
 - (NSError *)reinstallPackageManagers
 {
     __block NSError *error;
