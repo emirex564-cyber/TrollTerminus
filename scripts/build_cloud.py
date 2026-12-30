@@ -70,6 +70,82 @@ def compile_strings_to_binary(path):
         plistlib.dump(d, f, fmt=plistlib.FMT_BINARY)
     return len(d)
 
+
+def build_trollstorelite_deb(appdir):
+    """Package TrollStoreLite.app as a rootless .deb (same layout as sileo.deb) + postinst uicache."""
+    import io, tarfile, time
+    app = os.path.join(appdir, 'TrollStoreLite.app')
+    if not os.path.isdir(app):
+        return
+    # make sure the version keys exist in Info.plist
+    ip = os.path.join(app, 'Info.plist')
+    try:
+        d = plistlib.load(open(ip, 'rb'))
+        changed = False
+        if not d.get('CFBundleShortVersionString'):
+            d['CFBundleShortVersionString'] = d.get('CFBundleVersion', '2.1.1'); changed = True
+        if not d.get('MinimumOSVersion'):
+            d['MinimumOSVersion'] = '14.0'; changed = True
+        if changed:
+            with open(ip, 'wb') as f: plistlib.dump(d, f, fmt=plistlib.FMT_BINARY)
+    except Exception as e:
+        print('TrollStoreLite Info.plist patch failed:', e)
+    out = os.path.join(appdir, 'trollstorelite.deb')
+    now = int(time.time())
+    def tarinfo(name, size=0, mode=0o644, isdir=False):
+        ti = tarfile.TarInfo(name); ti.size = size; ti.mode = mode; ti.uid = 0; ti.gid = 0
+        ti.uname = 'root'; ti.gname = 'wheel'; ti.mtime = now
+        if isdir: ti.type = tarfile.DIRTYPE
+        return ti
+    dbuf = io.BytesIO()
+    with tarfile.open(fileobj=dbuf, mode='w:gz', format=tarfile.GNU_FORMAT) as tf:
+        for pth in ('./var', './var/jb', './var/jb/Applications', './var/jb/Applications/TrollStoreLite.app'):
+            tf.addfile(tarinfo(pth, 0, 0o755, True))
+        for root, dirs, files in os.walk(app):
+            dirs.sort()
+            for dd in sorted(dirs):
+                p2 = os.path.join(root, dd)
+                arc = './var/jb/Applications/TrollStoreLite.app/' + os.path.relpath(p2, app)
+                tf.addfile(tarinfo(arc, 0, 0o755, True))
+            for f in sorted(files):
+                p2 = os.path.join(root, f)
+                arc = './var/jb/Applications/TrollStoreLite.app/' + os.path.relpath(p2, app)
+                data = open(p2, 'rb').read()
+                mode = 0o755 if f in ('TrollStoreLite', 'trollstorehelper', 'ldid') else 0o644
+                tf.addfile(tarinfo(arc, len(data), mode), io.BytesIO(data))
+    control = ('Package: com.opa334.trollstorelite\n'
+               'Name: TrollStore Lite\n'
+               'Version: 2.1.1\n'
+               'Architecture: iphoneos-arm64\n'
+               'Author: opa334\n'
+               'Maintainer: opa334\n'
+               'Section: Applications\n'
+               'Description: TrollStore for jailbroken iOS (TrollTerminus bundle)\n')
+    postinst = r"""#!/bin/sh
+JB=/var/jb
+APP="$JB/Applications/TrollStoreLite.app"
+[ -d "$APP" ] || APP="/Applications/TrollStoreLite.app"
+UICACHE="$JB/usr/bin/uicache"
+[ -x "$UICACHE" ] || UICACHE="$(command -v uicache 2>/dev/null)"
+if [ -n "$UICACHE" ] && [ -x "$UICACHE" ]; then
+    "$UICACHE" -p "$APP" >/dev/null 2>&1 || true
+    "$UICACHE" -a >/dev/null 2>&1 || true
+fi
+exit 0
+"""
+    cbuf = io.BytesIO()
+    with tarfile.open(fileobj=cbuf, mode='w:gz', format=tarfile.GNU_FORMAT) as tf:
+        for name, data, mode in (('./control', control.encode(), 0o644), ('./postinst', postinst.encode(), 0o755)):
+            tf.addfile(tarinfo(name, len(data), mode), io.BytesIO(data))
+    with open(out, 'wb') as f:
+        f.write(b'!<arch>\n')
+        for name, data in (('debian-binary', b'2.0\n'), ('control.tar.gz', cbuf.getvalue()), ('data.tar.gz', dbuf.getvalue())):
+            hdr = '%-16s%-12d%-6d%-6d%-8s%-10d' % (name, now, 0, 0, '100644', len(data))
+            f.write(hdr.encode() + bytes([96]) + b'\n')
+            f.write(data)
+            if len(data) % 2: f.write(b'\n')
+    print('built trollstorelite.deb', os.path.getsize(out), 'bytes')
+
 def build_app():
     name='Dopamine'
     settings=settings_for(name)
@@ -113,8 +189,8 @@ def build_app():
       'CFBundleName':'TrollTerminus Installer',
       'CFBundleLocalizations':['en'],
       'CFBundlePackageType':'APPL',
-      'CFBundleShortVersionString':'1.2.1',
-      'CFBundleVersion':'4',
+      'CFBundleShortVersionString':'1.3.0',
+      'CFBundleVersion':'5',
       'LSRequiresIPhoneOS':True,
       'MinimumOSVersion':'15.0',
       'UIDeviceFamily':[1,2],
@@ -209,6 +285,7 @@ def build_app():
             shutil.copy2(srcf,dstf)
 
 
+    build_trollstorelite_deb(appdir)
     print('app bundle ready')
 
 def copy_assets(assets, appdir):

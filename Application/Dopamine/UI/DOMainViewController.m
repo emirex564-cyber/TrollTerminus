@@ -249,8 +249,11 @@
 {
     BOOL isJailbroken = [[DOEnvironmentManager sharedManager] isJailbroken];
     LSApplicationProxy *proxy = [LSApplicationProxy applicationProxyForIdentifier:@"com.opa334.TrollStoreLite"];
-    BOOL registered = proxy.installed;
-    NSString *path = proxy.bundleURL.path ?: @"(not registered)";
+    BOOL lsRegistered = proxy.installed || (proxy.bundleURL != nil);
+    NSString *defaultPath = @"/var/jb/Applications/TrollStoreLite.app";
+    BOOL bundleThere = [[NSFileManager defaultManager] fileExistsAtPath:[defaultPath stringByAppendingPathComponent:@"Info.plist"]];
+    BOOL registered = lsRegistered || bundleThere;
+    NSString *path = proxy.bundleURL.path ?: (bundleThere ? defaultPath : @"(not registered)");
     if (!isJailbroken) {
         self.statusLabel.text = @"Not Installed Yet";
         self.statusLabel.textColor = [UIColor systemOrangeColor];
@@ -261,7 +264,7 @@
         self.statusLabel.text = @"Not Registered Yet";
         self.statusLabel.textColor = [UIColor systemOrangeColor];
     }
-    self.detailLabel.text = [NSString stringWithFormat:@"Bundle ID: com.opa334.TrollStoreLite\nPath: %@", path];
+    self.detailLabel.text = [NSString stringWithFormat:@"Bundle ID: com.opa334.TrollStoreLite\nPath: %@\nLaunchServices: %@", path, lsRegistered ? @"registered" : (bundleThere ? @"package installed, registration pending" : @"not found")];
     self.openButton.enabled = registered;
     self.openButton.alpha = registered ? 1.0 : 0.4;
     NSString *log = [[DOEnvironmentManager sharedManager] trollStoreInstallLog];

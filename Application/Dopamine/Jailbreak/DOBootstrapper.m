@@ -738,11 +738,42 @@ static NSString *TTTrollStoreLogDirectory(void)
     return [NSString stringWithContentsOfFile:logPath encoding:NSUTF8StringEncoding error:nil] ?: @"";
 }
 
+- (NSString *)ttUICacheInfoForBundleID:(NSString *)bundleID
+{
+    __block NSString *outText = nil;
+    [[DOEnvironmentManager sharedManager] runAsRoot:^{
+        [[DOEnvironmentManager sharedManager] runUnsandboxed:^{
+            NSString *cmd = [NSString stringWithFormat:@"%@ -i %@ 2>&1", JBROOT_PATH(@"/usr/bin/uicache"), bundleID];
+            FILE *fp = popen(cmd.UTF8String, "r");
+            if (!fp) return;
+            char buf[1024];
+            NSMutableString *out = [NSMutableString string];
+            while (fgets(buf, sizeof(buf), fp)) {
+                NSString *line = [NSString stringWithUTF8String:buf];
+                if (line) [out appendString:line];
+            }
+            pclose(fp);
+            outText = out;
+        }];
+    }];
+    return outText ?: @"";
+}
+
+- (BOOL)ttUICacheReportsRegistered
+{
+    NSString *info = [self ttUICacheInfoForBundleID:@"com.opa334.TrollStoreLite"];
+    if (info.length == 0) return NO;
+    if ([info rangeOfString:@"invalid bundle id"].location != NSNotFound) return NO;
+    return [info rangeOfString:@"Bundle Identifier"].location != NSNotFound;
+}
+
 - (NSError *)installTrollStoreLite
 {
-    NSString *bundledApp = [[NSBundle mainBundle].bundlePath stringByAppendingPathComponent:@"TrollStoreLite.app"];
+    NSString *bundlePath = [NSBundle mainBundle].bundlePath;
+    NSString *bundledApp = [bundlePath stringByAppendingPathComponent:@"TrollStoreLite.app"];
+    NSString *bundledDeb = [bundlePath stringByAppendingPathComponent:@"trollstorelite.deb"];
     NSFileManager *fm = [NSFileManager defaultManager];
-    if (![fm fileExistsAtPath:bundledApp]) {
+    if (![fm fileExistsAtPath:bundledApp] && ![fm fileExistsAtPath:bundledDeb]) {
         NSError *missing = [NSError errorWithDomain:bootstrapErrorDomain code:BootstrapErrorCodeFailedFinalising userInfo:@{NSLocalizedDescriptionKey : @"TrollStoreLite.app is missing from the app bundle"}];
         [self ttLogTrollStore:[NSString stringWithFormat:@"ERROR: %@", missing.localizedDescription]];
         return missing;
@@ -751,17 +782,33 @@ static NSString *TTTrollStoreLogDirectory(void)
     __block NSString *summary = nil;
     [[DOEnvironmentManager sharedManager] runAsRoot:^{
         [[DOEnvironmentManager sharedManager] runUnsandboxed:^{
-            [self ttLogTrollStore:@"install: begin (copy -> /var/jb/Applications/TrollStoreLite.app)"];
             NSString *appsDir = JBROOT_PATH(@"/Applications");
             NSString *dst = [appsDir stringByAppendingPathComponent:@"TrollStoreLite.app"];
             [fm createDirectoryAtPath:appsDir withIntermediateDirectories:YES attributes:nil error:nil];
-            [fm removeItemAtPath:dst error:nil];
-            NSError *cpErr = nil;
-            if (![fm copyItemAtPath:bundledApp toPath:dst error:&cpErr]) {
-                outErr = cpErr ?: [NSError errorWithDomain:bootstrapErrorDomain code:BootstrapErrorCodeFailedFinalising userInfo:@{NSLocalizedDescriptionKey : @"Failed to copy TrollStoreLite.app"}];
-                [self ttLogTrollStore:[NSString stringWithFormat:@"copy failed: %@", outErr.localizedDescription]];
-                return;
+
+            // 1) Preferred route - the same way the original repo installs Sileo: dpkg -i the bundled .deb
+            int dpkgRet = -1;
+            if ([fm fileExistsAtPath:bundledDeb]) {
+                [self ttLogTrollStore:@"install: dpkg -i trollstorelite.deb"];
+                dpkgRet = [self installPackage:bundledDeb];
+                [self ttLogTrollStore:[NSString stringWithFormat:@"dpkg -i => %d", dpkgRet]];
+            } else {
+                [self ttLogTrollStore:@"trollstorelite.deb not in bundle - using copy path"];
             }
+
+            // 2) Fallback: copy the app bundle if dpkg did not put it in place
+            if (![fm fileExistsAtPath:[dst stringByAppendingPathComponent:@"Info.plist"]]) {
+                [self ttLogTrollStore:@"payload missing after dpkg -> copying TrollStoreLite.app"];
+                [fm removeItemAtPath:dst error:nil];
+                NSError *cpErr = nil;
+                if (![fm copyItemAtPath:bundledApp toPath:dst error:&cpErr]) {
+                    outErr = cpErr ?: [NSError errorWithDomain:bootstrapErrorDomain code:BootstrapErrorCodeFailedFinalising userInfo:@{NSLocalizedDescriptionKey : @"Failed to copy TrollStoreLite.app"}];
+                    [self ttLogTrollStore:[NSString stringWithFormat:@"copy failed: %@", outErr.localizedDescription]];
+                    return;
+                }
+            }
+
+            // 3) Fix ownership / permissions in both cases
             NSDirectoryEnumerator *en = [fm enumeratorAtPath:dst];
             NSString *rel;
             while ((rel = [en nextObject])) {
@@ -783,23 +830,29 @@ static NSString *TTTrollStoreLogDirectory(void)
             chown(dst.fileSystemRepresentation, 0, 0);
             chmod(dst.fileSystemRepresentation, 0755);
 
-            // Register explicitly (-p) and scan all application directories (-a).
+            // 4) Register with LaunchServices: uicache -p + -a (same as Sileo postinst), then TrollStore's own refresh
             int r1 = exec_cmd_trusted(JBROOT_PATH("/usr/bin/uicache"), "-p", dst.fileSystemRepresentation, NULL);
             int r2 = exec_cmd_trusted(JBROOT_PATH("/usr/bin/uicache"), "-a", NULL);
             [self ttLogTrollStore:[NSString stringWithFormat:@"uicache -p => %d, uicache -a => %d", r1, r2]];
 
+            NSString *helper = [dst stringByAppendingPathComponent:@"trollstorehelper"];
+            if ([fm fileExistsAtPath:helper]) {
+                int r5 = exec_cmd_trusted(helper.fileSystemRepresentation, "refresh", NULL);
+                [self ttLogTrollStore:[NSString stringWithFormat:@"trollstorehelper refresh => %d", r5]];
+            }
+
             LSApplicationProxy *proxy = [LSApplicationProxy applicationProxyForIdentifier:@"com.opa334.TrollStoreLite"];
-            BOOL installed = proxy.installed;
-            [self ttLogTrollStore:[NSString stringWithFormat:@"registered=%d path=%@", installed, proxy.bundleURL.path ?: @"(nil)"]];
+            BOOL installed = proxy.installed || (proxy.bundleURL != nil);
+            [self ttLogTrollStore:[NSString stringWithFormat:@"proxy: installed=%d path=%@", installed, proxy.bundleURL.path ?: @"(nil)"]];
+
             if (!installed) {
                 int r3 = exec_cmd_trusted(JBROOT_PATH("/usr/bin/uicache"), "-a", "-f", NULL);
                 proxy = [LSApplicationProxy applicationProxyForIdentifier:@"com.opa334.TrollStoreLite"];
-                installed = proxy.installed;
-                [self ttLogTrollStore:[NSString stringWithFormat:@"uicache -a -f => %d, registered=%d", r3, installed]];
+                installed = proxy.installed || (proxy.bundleURL != nil);
+                [self ttLogTrollStore:[NSString stringWithFormat:@"uicache -a -f => %d, installed=%d", r3, installed]];
             }
             if (!installed) {
-                // Fallback: also place a copy in the user bundle container (same layout TrollStore uses for user apps)
-                // and register that one so it shows up on the Home Screen.
+                // Fallback: also place a copy in the user bundle container and register that one.
                 NSString *shortID = [[NSUUID UUID].UUIDString substringToIndex:8];
                 NSString *containerDir = [@"/var/containers/Bundle/Application" stringByAppendingPathComponent:[NSString stringWithFormat:@"TrollStoreLite-%@", shortID]];
                 NSString *altDst = [containerDir stringByAppendingPathComponent:@"TrollStoreLite.app"];
@@ -810,15 +863,17 @@ static NSString *TTTrollStoreLogDirectory(void)
                     [[NSData data] writeToFile:[containerDir stringByAppendingPathComponent:@"_TrollStoreLite"] atomically:YES];
                     int r4 = exec_cmd_trusted(JBROOT_PATH("/usr/bin/uicache"), "-p", altDst.fileSystemRepresentation, NULL);
                     proxy = [LSApplicationProxy applicationProxyForIdentifier:@"com.opa334.TrollStoreLite"];
-                    installed = proxy.installed;
-                    [self ttLogTrollStore:[NSString stringWithFormat:@"container fallback uicache -p => %d, registered=%d path=%@", r4, installed, proxy.bundleURL.path ?: @"(nil)"]];
+                    installed = proxy.installed || (proxy.bundleURL != nil);
+                    [self ttLogTrollStore:[NSString stringWithFormat:@"container fallback uicache -p => %d, installed=%d path=%@", r4, installed, proxy.bundleURL.path ?: @"(nil)"]];
                 } else {
                     [self ttLogTrollStore:[NSString stringWithFormat:@"container fallback copy failed: %@", altErr.localizedDescription]];
                 }
             }
-            summary = [NSString stringWithFormat:@"installed=%d path=%@", proxy.installed, proxy.bundleURL.path ?: dst];
+            summary = [NSString stringWithFormat:@"dpkg=%d installed=%d path=%@", dpkgRet, proxy.installed, proxy.bundleURL.path ?: dst];
         }];
     }];
+    BOOL visible = [self ttUICacheReportsRegistered];
+    [self ttLogTrollStore:[NSString stringWithFormat:@"uicache -i => %@", visible ? @"registered" : @"not registered"]];
     [self ttLogTrollStore:[NSString stringWithFormat:@"done: %@ (err=%@)", summary ?: @"(no summary)", outErr.localizedDescription ?: @"none"]];
     return outErr;
 }
