@@ -14,6 +14,10 @@
 #import <libjailbreak/jbclient_xpc.h>
 #import <libjailbreak/signatures.h>
 #import <libjailbreak/trustcache.h>
+#import <libjailbreak/trustcache_fs.h>
+// Declared in libjailbreak's trustcache_fs.c (it walks a directory and returns every
+// ad-hoc cdhash that is not in the trust cache yet).
+extern void directory_collect_untrusted_cdhashes_by_path(const char *directoryPath, bool recursive, cdhash_t **cdhashesOut, uint32_t *cdhashCountOut);
 #import <CommonCrypto/CommonDigest.h>
 #import <sys/mount.h>
 #import <sys/mman.h>
@@ -867,6 +871,31 @@ static NSString *TTTrollStoreLogDirectory(void)
     [updated writeToFile:logPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 
+
+// ---- iOS 27 trust cache helper (same treatment Dopamine gives Sileo) ----
+// Ad-hoc binaries under the jailbreak root only start when their cdhash is in
+// the jailbreak trust cache. The spawn hooks trust a process as it launches,
+// but the very first launch of a fresh build is still at the mercy of which
+// path LaunchServices picks, so put every Mach-O slice of the installed bundle
+// into the trust cache right after signing/stamping it.
+static void ttTrustBundlePath(NSString *bundlePath, NSString *label, void (^logLine)(NSString *line))
+{
+    if (!bundlePath.length) return;
+    cdhash_t *cdhashes = NULL;
+    uint32_t count = 0;
+    directory_collect_untrusted_cdhashes_by_path(bundlePath.fileSystemRepresentation, true, &cdhashes, &count);
+    int ret = (cdhashes && count > 0) ? jb_trustcache_add_cdhashes(cdhashes, count) : 0;
+    if (cdhashes) free(cdhashes);
+    if (logLine) logLine([NSString stringWithFormat:@"trustcache %@ => %u cdhash(es) added, ret=%d", label, count, ret]);
+
+    // verify: what is still untrusted?
+    cdhash_t *left = NULL;
+    uint32_t leftCount = 0;
+    directory_collect_untrusted_cdhashes_by_path(bundlePath.fileSystemRepresentation, true, &left, &leftCount);
+    if (left) free(left);
+    if (logLine) logLine([NSString stringWithFormat:@"trustcache %@ verify => %u untrusted left", label, leftCount]);
+}
+
 - (NSString *)trollStoreInstallLog
 {
     NSString *logPath = [TTTrollStoreLogDirectory() stringByAppendingPathComponent:@"trollstore-install.log"];
@@ -953,6 +982,20 @@ static BOOL gTTLsdRestartedForRegistration = NO;
             NSString *dst = [appsDir stringByAppendingPathComponent:@"TrollStoreLite.app"];
             [fm createDirectoryAtPath:appsDir withIntermediateDirectories:YES attributes:nil error:nil];
 
+            // 0.5) Drop stale container copies from older fallback installs. They share the
+            // bundle id and LaunchServices may keep launching one of them, which would
+            // make a Reinstall look successful while the Home Screen icon still runs old bits.
+            NSString *bundleRoot = @"/var/containers/Bundle/Application";
+            int staleRemoved = 0;
+            for (NSString *entry in [fm contentsOfDirectoryAtPath:bundleRoot error:nil]) {
+                if ([entry hasPrefix:@"TrollStoreLite-"]) {
+                    if ([fm removeItemAtPath:[bundleRoot stringByAppendingPathComponent:entry] error:nil]) staleRemoved++;
+                }
+            }
+            if (staleRemoved > 0) {
+                [self ttLogTrollStore:[NSString stringWithFormat:@"removed %d stale container copy(ies)", staleRemoved]];
+            }
+
             // 0) Same precondition as Dopamine's Sileo install: lsd must be running
             // with the rootless hooks (embedded-registration gate) before uicache
             // can register anything. No-op if finalizeBootstrap already did it.
@@ -1009,6 +1052,12 @@ static BOOL gTTLsdRestartedForRegistration = NO;
             int adHelper = tt_csadhoc_fix_file(helperBin.fileSystemRepresentation);
             [self ttLogTrollStore:[NSString stringWithFormat:@"CS_ADHOC patch => app=%d helper=%d", adApp, adHelper]];
 
+            // 3.6) iOS 27: add the freshly stamped binaries to the jailbreak trust cache
+            __weak typeof(self) weakSelf = self;
+            ttTrustBundlePath(dst, @"TrollStoreLite.app", ^(NSString *line) {
+                [weakSelf ttLogTrollStore:line];
+            });
+
             // 4) Register with LaunchServices: uicache -p + -a (same as Sileo postinst), then TrollStore's own refresh
             int r1 = exec_cmd_trusted(JBROOT_PATH("/usr/bin/uicache"), "-p", dst.fileSystemRepresentation, NULL);
             int r2 = [self ttUICacheAllWithRetries];
@@ -1023,6 +1072,26 @@ static BOOL gTTLsdRestartedForRegistration = NO;
             LSApplicationProxy *proxy = [LSApplicationProxy applicationProxyForIdentifier:@"com.opa334.TrollStoreLite"];
             BOOL installed = proxy.installed || (proxy.bundleURL != nil);
             [self ttLogTrollStore:[NSString stringWithFormat:@"proxy: installed=%d path=%@", installed, proxy.bundleURL.path ?: @"(nil)"]];
+            NSString *registeredPath = proxy.bundleURL.path;
+            if (registeredPath.length && ![registeredPath isEqualToString:dst]) {
+                // The icon is bound to another copy: mirror the new build there too so
+                // whatever LaunchServices launches is the build we just verified.
+                [self ttLogTrollStore:[NSString stringWithFormat:@"registered path differs, syncing -> %@", registeredPath]];
+                [fm removeItemAtPath:registeredPath error:nil];
+                if ([fm copyItemAtPath:dst toPath:registeredPath error:nil]) {
+                    chown(registeredPath.fileSystemRepresentation, 0, 0);
+                    chmod(registeredPath.fileSystemRepresentation, 0755);
+                    tt_csadhoc_fix_file([registeredPath stringByAppendingPathComponent:@"TrollStoreLite"].fileSystemRepresentation);
+                    tt_csadhoc_fix_file([registeredPath stringByAppendingPathComponent:@"trollstorehelper"].fileSystemRepresentation);
+                    ttTrustBundlePath(registeredPath, @"registered TrollStoreLite.app", ^(NSString *line) {
+                        [weakSelf ttLogTrollStore:line];
+                    });
+                    exec_cmd_trusted(JBROOT_PATH("/usr/bin/uicache"), "-p", registeredPath.fileSystemRepresentation, NULL);
+                    [self ttLogTrollStore:@"registered copy synced + trustcached"];
+                } else {
+                    [self ttLogTrollStore:@"registered copy sync failed"];
+                }
+            }
 
             if (!installed) {
                 int r3 = exec_cmd_trusted(JBROOT_PATH("/usr/bin/uicache"), "-a", "-f", NULL);
@@ -1037,8 +1106,11 @@ static BOOL gTTLsdRestartedForRegistration = NO;
                 NSString *altDst = [containerDir stringByAppendingPathComponent:@"TrollStoreLite.app"];
                 [fm createDirectoryAtPath:containerDir withIntermediateDirectories:YES attributes:nil error:nil];
                 NSError *altErr = nil;
-                if ([fm copyItemAtPath:bundledApp toPath:altDst error:&altErr]) {
+                if ([fm copyItemAtPath:dst toPath:altDst error:&altErr]) {
                     chmod(altDst.fileSystemRepresentation, 0755);
+                    ttTrustBundlePath(altDst, @"TrollStoreLite.app (container copy)", ^(NSString *line) {
+                        [weakSelf ttLogTrollStore:line];
+                    });
                     [[NSData data] writeToFile:[containerDir stringByAppendingPathComponent:@"_TrollStoreLite"] atomically:YES];
                     int r4 = exec_cmd_trusted(JBROOT_PATH("/usr/bin/uicache"), "-p", altDst.fileSystemRepresentation, NULL);
                     proxy = [LSApplicationProxy applicationProxyForIdentifier:@"com.opa334.TrollStoreLite"];

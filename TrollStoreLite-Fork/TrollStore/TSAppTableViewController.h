@@ -2,13 +2,9 @@
 #import "TSAppInfo.h"
 #import <CoreServices.h>
 
+// TrollStore Lite - iOS 27 rewrite.
+// Inset-grouped app list with a header, live search, swipe actions and a
+// navigation push to TSAppDetailViewController instead of the old action sheet.
 @interface TSAppTableViewController : UITableViewController <UISearchResultsUpdating, UIDocumentPickerDelegate, LSApplicationWorkspaceObserverProtocol>
-{
-    UIImage* _placeholderIcon;
-    NSArray<TSAppInfo*>* _cachedAppInfos;
-    NSMutableDictionary* _cachedIcons;
-    UISearchController* _searchController;
-	NSString* _searchKey;
-}
 
 @end

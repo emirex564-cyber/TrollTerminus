@@ -636,6 +636,76 @@ static int tt_csadhoc_fix_file(const char *path)
     return -1;
 }
 
+
+#ifdef TROLLSTORE_LITE
+// ---- iOS 27: add the freshly signed binaries to the jailbreak trust cache ----
+// (Same treatment Dopamine gives Sileo: ad-hoc binaries need their cdhash in
+// the trust cache. We compute the cdhash with ChOma and hand it to jbctl.)
+#include "CSBlob.h"
+#include "CodeDirectory.h"
+
+static int tt_jbctl_trust_add(NSString* cdhashHex)
+{
+	static const char* jbctlPaths[] = { "/var/jb/basebin/jbctl", "/var/jb/usr/bin/jbctl", NULL };
+	const char* jbctl = NULL;
+	for (int i = 0; jbctlPaths[i]; i++) {
+		if (access(jbctlPaths[i], X_OK) == 0) { jbctl = jbctlPaths[i]; break; }
+	}
+	if (!jbctl) return -2;
+	pid_t pid = 0;
+	char* const argv[] = { (char*)jbctl, (char*)"trustcache", (char*)"add", (char*)cdhashHex.UTF8String, NULL };
+	int r = posix_spawn(&pid, jbctl, NULL, NULL, argv, NULL);
+	if (r != 0) return -3;
+	int status = 0;
+	if (waitpid(pid, &status, 0) < 0) return -4;
+	if (!WIFEXITED(status)) return -5;
+	return WEXITSTATUS(status);
+}
+
+static int tt_trust_add_macho(NSString* path)
+{
+	Fat* fat = fat_init_from_path(path.fileSystemRepresentation);
+	if (!fat) return 0;
+	__block int added = 0;
+	fat_enumerate_slices(fat, ^(MachO* macho, bool* stop) {
+		CS_SuperBlob* sb = macho_read_code_signature(macho);
+		if (!sb) return;
+		CS_DecodedSuperBlob* decoded = csd_superblob_decode(sb);
+		free(sb);
+		if (!decoded) return;
+		cdhash_t cdhash;
+		if (csd_superblob_calculate_best_cdhash(decoded, cdhash, NULL) == 0) {
+			NSMutableString* hex = [NSMutableString stringWithCapacity:CS_CDHASH_LEN * 2];
+			for (int i = 0; i < CS_CDHASH_LEN; i++) [hex appendFormat:@"%02x", cdhash[i]];
+			int r = tt_jbctl_trust_add(hex);
+			if (r == 0) added++;
+			NSLog(@"[trustcache] %@ %@ => %d", path.lastPathComponent, hex, r);
+		}
+		csd_superblob_free(decoded);
+	});
+	fat_free(fat);
+	return added;
+}
+
+static int tt_trust_bundle(NSString* appPath)
+{
+	int total = 0;
+	NSFileManager* fm = [NSFileManager defaultManager];
+	NSDirectoryEnumerator* en = [fm enumeratorAtPath:appPath];
+	NSString* rel;
+	while ((rel = [en nextObject])) {
+		NSString* full = [appPath stringByAppendingPathComponent:rel];
+		BOOL isDir = NO;
+		if (![fm fileExistsAtPath:full isDirectory:&isDir] || isDir) continue;
+		NSDictionary* attrs = [fm attributesOfItemAtPath:full error:nil];
+		if ([attrs[NSFileType] isEqual:NSFileTypeRegular] && [attrs[NSFileSize] unsignedLongLongValue] >= 32) {
+			total += tt_trust_add_macho(full);
+		}
+	}
+	return total;
+}
+#endif
+
 #ifdef EMBEDDED_ROOT_HELPER
 // The embedded root helper is not able to sign apps
 // But it does not need that functionality anyways
@@ -870,6 +940,10 @@ int signApp(NSString* appPath)
 			if(tt_csadhoc_fix_file(csPath) > 0) csFixed++;
 		}
 		NSLog(@"[csadhoc] CS_ADHOC stamped on %d executable(s)", csFixed);
+	}
+	{
+		int tcAdded = tt_trust_bundle(appPath);
+		NSLog(@"[trustcache] %d cdhash(es) added for %@", tcAdded, appPath);
 	}
 #endif
 

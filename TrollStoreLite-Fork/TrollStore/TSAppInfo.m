@@ -1,8 +1,23 @@
 #import "TSAppInfo.h"
 #import "TSCommonTCCServiceNames.h"
 #import <TSUtil.h>
+#import <dlfcn.h>
 
-extern CGImageRef LICreateIconForImage(CGImageRef image, int variant, int precomposed);
+// MobileIcons is private and not guaranteed to exist on iOS 27 - resolve the
+// icon composer at runtime instead of linking the framework.
+typedef CGImageRef (*LICreateIconForImageFn)(CGImageRef image, int variant, int precomposed);
+static CGImageRef TSLICreateIconForImage(CGImageRef image, int variant, int precomposed)
+{
+	if (!image) return NULL;
+	static LICreateIconForImageFn fn = NULL;
+	static dispatch_once_t onceToken;
+	dispatch_once(&onceToken, ^{
+		void* lib = dlopen("/System/Library/PrivateFrameworks/MobileIcons.framework/MobileIcons", RTLD_LAZY | RTLD_LOCAL);
+		if (lib) fn = (LICreateIconForImageFn)dlsym(lib, "LICreateIconForImage");
+	});
+	if (!fn) return NULL;
+	return fn(image, variant, precomposed);
+}
 extern UIImage* imageWithSize(UIImage* image, CGSize size);
 
 @implementation TSAppInfo
@@ -351,8 +366,10 @@ extern UIImage* imageWithSize(UIImage* image, CGSize size);
 		imageVariant = 4;
 	}
 
-	CGImageRef liIcon = LICreateIconForImage([[self iconForSize:CGSizeMake(29,29)] CGImage], imageVariant, 0);
-	_cachedPreviewIcon = [[UIImage alloc] initWithCGImage:liIcon scale:screenScale orientation:0];;
+	CGImageRef liIcon = TSLICreateIconForImage([[self iconForSize:CGSizeMake(29,29)] CGImage], imageVariant, 0);
+	if (liIcon) {
+		_cachedPreviewIcon = [[UIImage alloc] initWithCGImage:liIcon scale:screenScale orientation:0];
+	}
 	return nil;
 }
 

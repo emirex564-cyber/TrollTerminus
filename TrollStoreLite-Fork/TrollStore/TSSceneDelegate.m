@@ -153,10 +153,28 @@
 	TSLLaunchLog(@"scene willConnectToSession");
 	UIWindowScene* windowScene = (UIWindowScene*)scene;
 	_window = [[UIWindow alloc] initWithWindowScene:windowScene];
-	_rootViewController = [[TSRootViewController alloc] init];
-	_window.rootViewController = _rootViewController;
+	@try {
+		_rootViewController = [[TSRootViewController alloc] init];
+		_window.rootViewController = _rootViewController;
+		TSLLaunchLog(@"root VC attached");
+	} @catch (NSException* e) {
+		TSLLaunchLog([NSString stringWithFormat:@"root VC failed: %@ - %@", e.name, e.reason]);
+		// Never leave a black window: show a minimal screen so the app still opens
+		UIViewController* fallback = [[UIViewController alloc] init];
+		fallback.view.backgroundColor = [UIColor systemBackgroundColor];
+		UILabel* label = [[UILabel alloc] initWithFrame:CGRectZero];
+		label.text = @"TrollStore Lite\nUI failed to load - see launch log";
+		label.numberOfLines = 0;
+		label.textAlignment = NSTextAlignmentCenter;
+		label.font = [UIFont systemFontOfSize:17 weight:UIFontWeightMedium];
+		label.textColor = [UIColor labelColor];
+		label.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+		label.frame = fallback.view.bounds;
+		[fallback.view addSubview:label];
+		_window.rootViewController = fallback;
+	}
 	[_window makeKeyAndVisible];
-	TSLLaunchLog(@"root VC attached, window visible");
+	TSLLaunchLog(@"window visible");
 
 	if(connectionOptions.URLContexts.count)
 	{

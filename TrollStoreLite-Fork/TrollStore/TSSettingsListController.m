@@ -5,16 +5,59 @@
 extern NSUserDefaults* trollStoreUserDefaults(void);
 
 typedef NS_ENUM(NSInteger, TSSettingsSection) {
-	TSSettingsSectionUtilities = 0,
-	TSSettingsSectionSecurity,
-	TSSettingsSectionAdvanced,
+	TSSettingsSectionMaintenance = 0,
+	TSSettingsSectionInstallation,
+	TSSettingsSectionURLScheme,
 	TSSettingsSectionAbout,
 	TSSettingsSectionCount
 };
 
-@implementation TSSettingsListController
+@interface TSSettingsHeaderView : UIView
+@property (nonatomic, strong) UILabel* titleLabel;
+@property (nonatomic, strong) UILabel* subtitleLabel;
+@end
+
+@implementation TSSettingsHeaderView
+- (instancetype)initWithFrame:(CGRect)frame
+{
+	self = [super initWithFrame:frame];
+	if(self)
+	{
+		self.titleLabel = [[UILabel alloc] init];
+		self.titleLabel.font = [UIFont systemFontOfSize:26 weight:UIFontWeightBold];
+		self.titleLabel.textColor = [UIColor labelColor];
+		self.titleLabel.text = @"TrollStore Lite";
+		[self addSubview:self.titleLabel];
+
+		self.subtitleLabel = [[UILabel alloc] init];
+		self.subtitleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+		self.subtitleLabel.textColor = [UIColor secondaryLabelColor];
+		[self addSubview:self.subtitleLabel];
+	}
+	return self;
+}
+- (void)layoutSubviews
+{
+	[super layoutSubviews];
+	CGFloat inset = 20.0;
+	CGFloat width = self.bounds.size.width - inset * 2;
+	self.titleLabel.frame = CGRectMake(inset, 14, width, 32);
+	self.subtitleLabel.frame = CGRectMake(inset, 48, width, 18);
+}
+@end
+
+@interface TSSettingsListController ()
 {
 	UITableView* _tableView;
+	TSSettingsHeaderView* _headerView;
+}
+@end
+
+@implementation TSSettingsListController
+
+- (instancetype)init
+{
+	return [super initWithStyle:UITableViewStyleInsetGrouped];
 }
 
 #pragma mark - Preferences
@@ -67,22 +110,32 @@ typedef NS_ENUM(NSInteger, TSSettingsSection) {
 	return @[@"installd", @"Custom"];
 }
 
-#pragma mark - View lifecycle
-
-- (void)loadView
+- (NSString*)trollStoreVersion
 {
-	_tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
-	_tableView.dataSource = self;
-	_tableView.delegate = self;
-	_tableView.rowHeight = UITableViewAutomaticDimension;
-	_tableView.estimatedRowHeight = 48.0;
-	self.view = _tableView;
+	NSString* shortVersion = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+	NSString* build = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"];
+	if(shortVersion.length && build.length && ![shortVersion isEqualToString:build])
+	{
+		return [NSString stringWithFormat:@"%@ (%@)", shortVersion, build];
+	}
+	return shortVersion ?: build ?: @"2.1.2";
 }
+
+#pragma mark - View lifecycle
 
 - (void)viewDidLoad
 {
 	[super viewDidLoad];
 	self.title = @"Settings";
+	self.tableView.rowHeight = UITableViewAutomaticDimension;
+	self.tableView.estimatedRowHeight = 48.0;
+	self.tableView.tableFooterView = [[UIView alloc] initWithFrame:CGRectZero];
+
+	_headerView = [[TSSettingsHeaderView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 76)];
+	_headerView.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+	_headerView.subtitleLabel.text = [NSString stringWithFormat:@"Version %@  •  iOS 27 ready", [self trollStoreVersion]];
+	self.tableView.tableHeaderView = _headerView;
+
 	[[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(reloadSettings) name:UIApplicationWillEnterForegroundNotification object:nil];
 	[[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(reloadSettings) name:@"TrollStoreReloadSettingsNotification" object:nil];
 }
@@ -95,172 +148,170 @@ typedef NS_ENUM(NSInteger, TSSettingsSection) {
 
 - (void)reloadSettings
 {
-	dispatch_async(dispatch_get_main_queue(), ^
-	{
-		[_tableView reloadData];
+	dispatch_async(dispatch_get_main_queue(), ^{
+		[self.tableView reloadData];
 	});
 }
 
-#pragma mark - Table view data source
+#pragma mark - Table
 
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView
+- (NSInteger)numberOfSectionsInTableView:(UITableView*)tableView
 {
 	return TSSettingsSectionCount;
 }
 
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
+- (NSInteger)tableView:(UITableView*)tableView numberOfRowsInSection:(NSInteger)section
 {
-	if(section == TSSettingsSectionUtilities)
+	if(section == TSSettingsSectionMaintenance)
 	{
 		return trollStoreInactiveInstalledAppBundlePaths().count > 0 ? 4 : 3;
 	}
-	if(section == TSSettingsSectionSecurity) return 2;
-	if(section == TSSettingsSectionAdvanced) return 2;
+	if(section == TSSettingsSectionInstallation) return 3;
+	if(section == TSSettingsSectionURLScheme) return 1;
 	if(section == TSSettingsSectionAbout) return 1;
 	return 0;
 }
 
-- (NSString*)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section
+- (NSString*)tableView:(UITableView*)tableView titleForHeaderInSection:(NSInteger)section
 {
 	switch(section)
 	{
-		case TSSettingsSectionUtilities: return @"Utilities";
-		case TSSettingsSectionSecurity: return @"Security";
-		case TSSettingsSectionAdvanced: return @"Advanced";
-		default: return nil;
-	}
-}
-
-- (NSString*)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section
-{
-	if(section == TSSettingsSectionUtilities)
-	{
-		NSString* desc = @"";
-		if (shouldRegisterAsUserByDefault()) {
-			desc = @"Apps will be registered as User by default since AppSync Unified is installed.\n\n";
-		} else {
-			desc = @"Apps will be registered as System by default since AppSync Unified is not installed. When apps lose their System registration and stop working, press \"Refresh App Registrations\" here to fix them.\n\n";
-		}
-		return [desc stringByAppendingString:@"If an app does not immediately appear after installation, respring here and it should appear afterwards."];
-	}
-	if(section == TSSettingsSectionSecurity)
-	{
-		return @"The URL Scheme, when enabled, will allow apps and websites to trigger TrollStore installations through the apple-magnifier://install?url=<IPA_URL> URL scheme and enable JIT through the apple-magnifier://enable-jit?bundle-id=<BUNDLE_ID> URL scheme.";
-	}
-	if(section == TSSettingsSectionAbout)
-	{
-		return [NSString stringWithFormat:@"%@ %@\n\n© 2022-2026 Lars Fröder (opa334)\n\nTrollStore is NOT for piracy!\n\nCredits:\nGoogle TAG, @alfiecg_dev: CoreTrust bug\n@lunotech11, @SerenaKit, @tylinux, @TheRealClarity, @dhinakg, @khanhduytran0: Various contributions\n@ProcursusTeam: uicache, ldid\n@cstar_ow: uicache\n@saurik: ldid", APP_NAME, [self trollStoreVersion]];
+		case TSSettingsSectionMaintenance: return @"Maintenance";
+		case TSSettingsSectionInstallation: return @"Installation";
+		case TSSettingsSectionURLScheme: return @"URL Scheme";
+		case TSSettingsSectionAbout: return @"About";
 	}
 	return nil;
 }
 
-- (NSString*)trollStoreVersion
+- (NSString*)tableView:(UITableView*)tableView titleForFooterInSection:(NSInteger)section
 {
-	return [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"2.1.1";
+	if(section == TSSettingsSectionMaintenance)
+	{
+		NSString* desc = @"";
+		if(shouldRegisterAsUserByDefault())
+		{
+			desc = @"Apps will be registered as User by default since AppSync Unified is installed.\n\n";
+		}
+		else
+		{
+			desc = @"Apps will be registered as System by default since AppSync Unified is not installed. When apps lose their System registration and stop working, use Refresh App Registrations to fix them.\n\n";
+		}
+		return [desc stringByAppendingString:@"If an app does not appear right after installation, respring and it should appear."];
+	}
+	if(section == TSSettingsSectionInstallation)
+	{
+		return @"Installation Method: installd installs a placeholder through installd; Custom writes the bundle directly. Uninstallation Method: installd uses the system uninstaller; Custom deletes the bundle itself.";
+	}
+	if(section == TSSettingsSectionURLScheme)
+	{
+		return @"When enabled, apps and websites can trigger installs with apple-magnifier://install?url=<IPA_URL> and enable JIT with apple-magnifier://enable-jit?bundle-id=<BUNDLE_ID>.";
+	}
+	if(section == TSSettingsSectionAbout)
+	{
+		return @"TrollStore Lite is a fork of TrollStore (opa334) for jailbroken iOS, running on the TrollTerminus jailbreak.\n\nTrollStore is NOT for piracy!\n\nCredits:\nGoogle TAG, @alfiecg_dev: CoreTrust bug\n@lunotech11, @SerenaKit, @tylinux, @TheRealClarity, @dhinakg, @khanhduytran0: Various contributions\n@ProcursusTeam: uicache, ldid\n@cstar_ow: uicache\n@saurik: ldid";
+	}
+	return nil;
 }
 
 - (UITableViewCell*)basicCellWithTitle:(NSString*)title value:(NSString*)value accessory:(UITableViewCellAccessoryType)accessory
 {
 	UITableViewCell* cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
 	cell.textLabel.text = title;
+	cell.textLabel.font = [UIFont systemFontOfSize:15.5 weight:UIFontWeightRegular];
 	cell.detailTextLabel.text = value;
 	cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+	cell.detailTextLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightRegular];
 	cell.accessoryType = accessory;
 	return cell;
 }
 
-- (UITableViewCell*)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
+- (UITableViewCell*)actionCellWithTitle:(NSString*)title symbol:(NSString*)symbol
+{
+	UITableViewCell* cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+	cell.textLabel.text = title;
+	cell.textLabel.font = [UIFont systemFontOfSize:15.5 weight:UIFontWeightMedium];
+	cell.textLabel.textColor = self.view.tintColor;
+	cell.imageView.image = [UIImage systemImageNamed:symbol];
+	cell.imageView.tintColor = self.view.tintColor;
+	return cell;
+}
+
+- (UITableViewCell*)tableView:(UITableView*)tableView cellForRowAtIndexPath:(NSIndexPath*)indexPath
 {
 	UITableViewCell* cell = nil;
-	if(indexPath.section == TSSettingsSectionUtilities)
+	if(indexPath.section == TSSettingsSectionMaintenance)
 	{
-		NSArray* titles = @[@"Respring", @"Refresh App Registrations", @"Rebuild Icon Cache"];
-		if(indexPath.row < titles.count)
+		if(indexPath.row == 0)
 		{
-			cell = [self basicCellWithTitle:titles[indexPath.row] value:nil accessory:UITableViewCellAccessoryNone];
+			cell = [self actionCellWithTitle:@"Respring" symbol:@"arrow.clockwise.circle"];
+		}
+		else if(indexPath.row == 1)
+		{
+			cell = [self actionCellWithTitle:@"Refresh App Registrations" symbol:@"checklist"];
+		}
+		else if(indexPath.row == 2)
+		{
+			cell = [self actionCellWithTitle:@"Rebuild Icon Cache" symbol:@"paintbrush"];
 		}
 		else
 		{
 			NSUInteger count = trollStoreInactiveInstalledAppBundlePaths().count;
 			NSString* title = [NSString stringWithFormat:@"Transfer %zu %@ %@", count, OTHER_APP_NAME, count > 1 ? @"Apps" : @"App"];
-			cell = [self basicCellWithTitle:title value:nil accessory:UITableViewCellAccessoryNone];
+			cell = [self actionCellWithTitle:title symbol:@"arrow.left.arrow.right"];
 		}
 	}
-	else if(indexPath.section == TSSettingsSectionSecurity)
+	else if(indexPath.section == TSSettingsSectionInstallation)
 	{
 		if(indexPath.row == 0)
-		{
-			cell = [self basicCellWithTitle:@"URL Scheme Enabled" value:nil accessory:UITableViewCellAccessoryNone];
-			UISwitch* toggle = [[UISwitch alloc] init];
-			toggle.on = [self urlSchemeEnabled];
-			[toggle addTarget:self action:@selector(urlSchemeSwitchChanged:) forControlEvents:UIControlEventValueChanged];
-			cell.accessoryView = toggle;
-		}
-		else
 		{
 			NSArray* names = [self installAlertNames];
 			NSInteger idx = [self installAlertConfiguration];
 			if(idx < 0 || idx >= (NSInteger)names.count) idx = 0;
-			cell = [self basicCellWithTitle:@"Show Install Confirmation Alert" value:names[idx] accessory:UITableViewCellAccessoryDisclosureIndicator];
+			cell = [self basicCellWithTitle:@"Install Confirmation Alert" value:names[idx] accessory:UITableViewCellAccessoryDisclosureIndicator];
 		}
-	}
-	else if(indexPath.section == TSSettingsSectionAdvanced)
-	{
-		NSArray* names = [self methodNames];
-		if(indexPath.row == 0)
+		else if(indexPath.row == 1)
 		{
+			NSArray* names = [self methodNames];
 			cell = [self basicCellWithTitle:@"Installation Method" value:names[[self installationMethod] == 0 ? 0 : 1] accessory:UITableViewCellAccessoryDisclosureIndicator];
 		}
 		else
 		{
+			NSArray* names = [self methodNames];
 			cell = [self basicCellWithTitle:@"Uninstallation Method" value:names[[self uninstallationMethod] == 1 ? 1 : 0] accessory:UITableViewCellAccessoryDisclosureIndicator];
 		}
 	}
+	else if(indexPath.section == TSSettingsSectionURLScheme)
+	{
+		cell = [self basicCellWithTitle:@"URL Scheme Enabled" value:nil accessory:UITableViewCellAccessoryNone];
+		UISwitch* toggle = [[UISwitch alloc] init];
+		toggle.on = [self urlSchemeEnabled];
+		[toggle addTarget:self action:@selector(urlSchemeSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+		cell.accessoryView = toggle;
+	}
 	else
 	{
-		cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-		cell.textLabel.text = @"TrollStore Lite";
-		cell.textLabel.textColor = [UIColor secondaryLabelColor];
-		cell.selectionStyle = UITableViewCellSelectionStyleNone;
-		cell.textLabel.numberOfLines = 2;
-		cell.textLabel.font = [UIFont systemFontOfSize:13.0];
-		cell.textLabel.text = [NSString stringWithFormat:@"TrollStore Lite %@", [self trollStoreVersion]];
+		cell = [self basicCellWithTitle:@"TrollStore Lite" value:[self trollStoreVersion] accessory:UITableViewCellAccessoryNone];
 	}
 	return cell;
 }
 
-#pragma mark - Table view delegate
-
-- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath
+- (void)tableView:(UITableView*)tableView didSelectRowAtIndexPath:(NSIndexPath*)indexPath
 {
 	[tableView deselectRowAtIndexPath:indexPath animated:YES];
 
-	if(indexPath.section == TSSettingsSectionUtilities)
+	if(indexPath.section == TSSettingsSectionMaintenance)
 	{
-		if(indexPath.row == 0)
-		{
-			respring();
-		}
-		else if(indexPath.row == 1)
-		{
-			[self refreshAppRegistrations];
-		}
-		else if(indexPath.row == 2)
-		{
-			[self rebuildIconCache];
-		}
-		else
-		{
-			[self transferApps];
-		}
+		if(indexPath.row == 0) respring();
+		else if(indexPath.row == 1) [self refreshAppRegistrations];
+		else if(indexPath.row == 2) [self rebuildIconCache];
+		else [self transferApps];
 	}
-	else if(indexPath.section == TSSettingsSectionSecurity && indexPath.row == 1)
+	else if(indexPath.section == TSSettingsSectionInstallation)
 	{
-		[self chooseInstallAlertConfiguration];
-	}
-	else if(indexPath.section == TSSettingsSectionAdvanced)
-	{
-		[self chooseMethodForRow:indexPath.row];
+		if(indexPath.row == 0) [self chooseInstallAlertConfiguration];
+		else if(indexPath.row == 1) [self chooseMethodForRow:0];
+		else [self chooseMethodForRow:1];
 	}
 }
 
@@ -269,12 +320,10 @@ typedef NS_ENUM(NSInteger, TSSettingsSection) {
 - (void)refreshAppRegistrations
 {
 	[TSPresentationDelegate startActivity:@"Refreshing"];
-	dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^
-	{
+	dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
 		spawnRoot(rootHelperPath(), @[@"refresh"], nil, nil);
 		respring();
-		dispatch_async(dispatch_get_main_queue(), ^
-		{
+		dispatch_async(dispatch_get_main_queue(), ^{
 			[TSPresentationDelegate stopActivityWithCompletion:nil];
 		});
 	});
@@ -283,11 +332,9 @@ typedef NS_ENUM(NSInteger, TSSettingsSection) {
 - (void)rebuildIconCache
 {
 	[TSPresentationDelegate startActivity:@"Rebuilding Icon Cache"];
-	dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^
-	{
+	dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
 		spawnRoot(rootHelperPath(), @[@"refresh-all"], nil, nil);
-		dispatch_async(dispatch_get_main_queue(), ^
-		{
+		dispatch_async(dispatch_get_main_queue(), ^{
 			[TSPresentationDelegate stopActivityWithCompletion:nil];
 		});
 	});
@@ -300,12 +347,10 @@ typedef NS_ENUM(NSInteger, TSSettingsSection) {
 	[confirm addAction:[UIAlertAction actionWithTitle:@"Transfer" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action)
 	{
 		[TSPresentationDelegate startActivity:@"Transfering"];
-		dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^
-		{
+		dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
 			NSString* log = nil;
 			int ret = spawnRoot(rootHelperPath(), @[@"transfer-apps"], nil, &log);
-			dispatch_async(dispatch_get_main_queue(), ^
-			{
+			dispatch_async(dispatch_get_main_queue(), ^{
 				[TSPresentationDelegate stopActivityWithCompletion:^
 				{
 					[self reloadSettings];
@@ -330,7 +375,7 @@ typedef NS_ENUM(NSInteger, TSSettingsSection) {
 - (void)urlSchemeSwitchChanged:(UISwitch*)toggle
 {
 	spawnRoot(rootHelperPath(), @[@"url-scheme", toggle.isOn ? @"enable" : @"disable"], nil, nil);
-	UIAlertController* notice = [UIAlertController alertControllerWithTitle:@"URL Scheme Changed" message:@"In order to properly apply the change of the URL scheme setting, rebuilding the icon cache is needed." preferredStyle:UIAlertControllerStyleAlert];
+	UIAlertController* notice = [UIAlertController alertControllerWithTitle:@"URL Scheme Changed" message:@"In order to properly apply the URL scheme setting, rebuilding the icon cache is needed." preferredStyle:UIAlertControllerStyleAlert];
 	[notice addAction:[UIAlertAction actionWithTitle:@"Rebuild Now" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action)
 	{
 		[self rebuildIconCache];
@@ -342,7 +387,7 @@ typedef NS_ENUM(NSInteger, TSSettingsSection) {
 - (void)chooseInstallAlertConfiguration
 {
 	NSArray* names = [self installAlertNames];
-	UIAlertController* sheet = [UIAlertController alertControllerWithTitle:@"Show Install Confirmation Alert" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+	UIAlertController* sheet = [UIAlertController alertControllerWithTitle:@"Install Confirmation Alert" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
 	NSInteger current = [self installAlertConfiguration];
 	for(NSUInteger i = 0; i < names.count; i++)
 	{
@@ -353,9 +398,9 @@ typedef NS_ENUM(NSInteger, TSSettingsSection) {
 		}]];
 	}
 	[sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-	sheet.popoverPresentationController.sourceView = _tableView;
-	sheet.popoverPresentationController.sourceRect = _tableView.bounds;
-	[TSPresentationDelegate presentViewController:sheet animated:YES completion:nil];
+	sheet.popoverPresentationController.sourceView = self.tableView;
+	sheet.popoverPresentationController.sourceRect = self.tableView.bounds;
+	[self presentViewController:sheet animated:YES completion:nil];
 }
 
 - (void)chooseMethodForRow:(NSInteger)row
@@ -375,9 +420,9 @@ typedef NS_ENUM(NSInteger, TSSettingsSection) {
 		}]];
 	}
 	[sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-	sheet.popoverPresentationController.sourceView = _tableView;
-	sheet.popoverPresentationController.sourceRect = _tableView.bounds;
-	[TSPresentationDelegate presentViewController:sheet animated:YES completion:nil];
+	sheet.popoverPresentationController.sourceView = self.tableView;
+	sheet.popoverPresentationController.sourceRect = self.tableView.bounds;
+	[self presentViewController:sheet animated:YES completion:nil];
 }
 
 @end

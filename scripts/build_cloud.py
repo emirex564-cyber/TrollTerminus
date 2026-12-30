@@ -83,7 +83,7 @@ def build_trollstorelite_deb(appdir):
         d = plistlib.load(open(ip, 'rb'))
         changed = False
         if not d.get('CFBundleShortVersionString'):
-            d['CFBundleShortVersionString'] = d.get('CFBundleVersion', '2.1.1'); changed = True
+            d['CFBundleShortVersionString'] = d.get('CFBundleVersion', '2.1.2'); changed = True
         if not d.get('MinimumOSVersion'):
             d['MinimumOSVersion'] = '14.0'; changed = True
         # iOS 27: the old armv7 capability requirement is dropped; arm64 is always true on iPhone 11
@@ -118,7 +118,7 @@ def build_trollstorelite_deb(appdir):
                 tf.addfile(tarinfo(arc, len(data), mode), io.BytesIO(data))
     control = ('Package: com.opa334.trollstorelite\n'
                'Name: TrollStore Lite\n'
-               'Version: 2.1.1\n'
+               'Version: 2.1.2\n'
                'Architecture: iphoneos-arm64\n'
                'Author: opa334\n'
                'Maintainer: opa334\n'
@@ -192,8 +192,8 @@ def build_app():
       'CFBundleName':'TrollTerminus Installer',
       'CFBundleLocalizations':['en'],
       'CFBundlePackageType':'APPL',
-      'CFBundleShortVersionString':'1.3.5',
-      'CFBundleVersion':'9',
+      'CFBundleShortVersionString':'1.4.0',
+      'CFBundleVersion':'10',
       'LSRequiresIPhoneOS':True,
       'MinimumOSVersion':'15.0',
       'UIDeviceFamily':[1,2],

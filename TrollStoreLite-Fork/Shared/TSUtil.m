@@ -5,11 +5,14 @@
 #import <sys/sysctl.h>
 #import <mach-o/dyld.h>
 #import <libroot.h>
+#import <dlfcn.h>
+#import <objc/message.h>
+#import <objc/runtime.h>
 
 static EXPLOIT_TYPE gPlatformVulnerabilities;
 
-void* _CTServerConnectionCreate(CFAllocatorRef, void *, void *);
-int64_t _CTServerConnectionSetCellularUsagePolicy(CFTypeRef* ct, NSString* identifier, NSDictionary* policies);
+typedef void* (*CTServerConnectionCreateFn)(CFAllocatorRef, void *, void *);
+typedef int64_t (*CTServerConnectionSetCellularUsagePolicyFn)(CFTypeRef* ct, NSString* identifier, NSDictionary* policies);
 
 #define POSIX_SPAWN_PERSONA_FLAGS_OVERRIDE 1
 extern int posix_spawnattr_set_persona_np(const posix_spawnattr_t* __restrict, uid_t, uint32_t);
@@ -18,9 +21,22 @@ extern int posix_spawnattr_set_persona_gid_np(const posix_spawnattr_t* __restric
 
 void chineseWifiFixup(void)
 {
-	_CTServerConnectionSetCellularUsagePolicy(
-		_CTServerConnectionCreate(kCFAllocatorDefault, NULL, NULL),
-		NSBundle.mainBundle.bundleIdentifier,
+	// iOS 27: CoreTelephony is looked up at runtime so the app never links it.
+	// If the framework or its private symbols are gone, this is a no-op.
+	static CTServerConnectionCreateFn createFn = NULL;
+	static CTServerConnectionSetCellularUsagePolicyFn setPolicyFn = NULL;
+	static dispatch_once_t onceToken;
+	dispatch_once(&onceToken, ^{
+		void* lib = dlopen("/System/Library/Frameworks/CoreTelephony.framework/CoreTelephony", RTLD_LAZY | RTLD_LOCAL);
+		if (lib) {
+			createFn = (CTServerConnectionCreateFn)dlsym(lib, "_CTServerConnectionCreate");
+			setPolicyFn = (CTServerConnectionSetCellularUsagePolicyFn)dlsym(lib, "_CTServerConnectionSetCellularUsagePolicy");
+		}
+	});
+	if (!createFn || !setPolicyFn) return;
+	void* conn = createFn(kCFAllocatorDefault, NULL, NULL);
+	if (!conn) return;
+	setPolicyFn(conn, NSBundle.mainBundle.bundleIdentifier,
 		@{
 			@"kCTCellularDataUsagePolicy" : @"kCTCellularDataUsagePolicyAlwaysAllow",
 			@"kCTWiFiDataUsagePolicy" : @"kCTCellularDataUsagePolicyAlwaysAllow"
@@ -408,10 +424,17 @@ NSArray *trollStoreInactiveInstalledAppBundlePaths(void)
 
 NSString* trollStorePath()
 {
-	NSError* mcmError;
-	MCMAppContainer* appContainer = [MCMAppContainer containerWithIdentifier:APP_ID createIfNecessary:NO existed:NULL error:&mcmError];
+	// Resolve MobileContainerManager at runtime (no link dependency on the
+	// private framework; iOS 27 may move or drop it).
+	NSError* mcmError = nil;
+	Class mcmClass = NSClassFromString(@"MCMAppContainer");
+	if(!mcmClass) return nil;
+	id (*containerFn)(Class, SEL, NSString*, BOOL, BOOL*, NSError**) = (id (*)(Class, SEL, NSString*, BOOL, BOOL*, NSError**))objc_msgSend;
+	id appContainer = containerFn(mcmClass, sel_registerName("containerWithIdentifier:createIfNecessary:existed:error:"), APP_ID, NO, NULL, &mcmError);
 	if(!appContainer) return nil;
-	return appContainer.url.path;
+	id urlObj = [appContainer valueForKey:@"url"];
+	if(![urlObj isKindOfClass:[NSURL class]]) return nil;
+	return [(NSURL*)urlObj path];
 }
 
 NSString* trollStoreAppPath()

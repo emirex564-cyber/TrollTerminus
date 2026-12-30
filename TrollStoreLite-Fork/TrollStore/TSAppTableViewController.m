@@ -1,199 +1,291 @@
 #import "TSAppTableViewController.h"
-
 #import "TSApplicationsManager.h"
-#import <TSPresentationDelegate.h>
 #import "TSInstallationController.h"
+#import "TSAppDetailViewController.h"
 #import "TSEntitlementManager.h"
 #import "TSUtil.h"
+#import <TSPresentationDelegate.h>
+#import <objc/message.h>
 @import UniformTypeIdentifiers;
 
-#define ICON_FORMAT_IPAD 8
-#define ICON_FORMAT_IPHONE 10
+#define TS_ICON_FORMAT_IPHONE 10
+#define TS_ICON_FORMAT_IPAD 8
 
-NSInteger iconFormatToUse(void)
-{
-	if(UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad)
-	{
-		return ICON_FORMAT_IPAD;
-	}
-	else
-	{
-		return ICON_FORMAT_IPHONE;
-	}
-}
+#pragma mark - Icon helpers
 
 UIImage* imageWithSize(UIImage* image, CGSize size)
 {
 	if(!image) return nil;
 	if(CGSizeEqualToSize(image.size, size)) return image;
-	if(size.width <= 0 || size.height <= 0) size = CGSizeMake(60.0, 60.0);
+	if(size.width <= 0 || size.height <= 0) size = CGSizeMake(58.0, 58.0);
 	UIGraphicsBeginImageContextWithOptions(size, NO, UIScreen.mainScreen.scale);
-	CGRect imageRect = CGRectMake(0.0, 0.0, size.width, size.height);
-	[image drawInRect:imageRect];
+	[image drawInRect:CGRectMake(0, 0, size.width, size.height)];
 	UIImage* outImage = UIGraphicsGetImageFromCurrentImageContext();
 	UIGraphicsEndImageContext();
 	return outImage;
 }
 
-@interface UIImage ()
-+ (UIImage *)_applicationIconImageForBundleIdentifier:(NSString *)id format:(NSInteger)format scale:(double)scale;
-@end
-
-// iOS 26/27: guard the private UIKit icon method so a missing/renamed method
-// cannot crash the app during startup (it is used for the placeholder icon
-// inside -init of the Apps tab).
-static UIImage* TSApplicationIconImage(NSString* bundleId)
+static UIImage* TSSystemIconForBundleId(NSString* bundleId)
 {
 	if(!bundleId) return nil;
 	SEL iconSel = NSSelectorFromString(@"_applicationIconImageForBundleIdentifier:format:scale:");
 	if(![[UIImage class] respondsToSelector:iconSel]) return nil;
+	NSInteger format = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad ? TS_ICON_FORMAT_IPAD : TS_ICON_FORMAT_IPHONE;
 	@try {
-		return [UIImage _applicationIconImageForBundleIdentifier:bundleId format:iconFormatToUse() scale:[UIScreen mainScreen].scale];
+		typedef UIImage* (*IconFn)(Class, SEL, NSString*, NSInteger, double);
+		return ((IconFn)objc_msgSend)([UIImage class], iconSel, bundleId, format, (double)[UIScreen mainScreen].scale);
 	} @catch(NSException* e) {
 		return nil;
 	}
 }
 
-@implementation TSAppTableViewController
-
-- (void)loadAppInfos
+static UIImage* TSPlaceholderIcon(void)
 {
-	NSArray* appPaths = [[TSApplicationsManager sharedInstance] installedAppPaths];
-	NSMutableArray<TSAppInfo*>* appInfos = [NSMutableArray new];
-
-	for(NSString* appPath in appPaths)
-	{
-		@try {
-			TSAppInfo* appInfo = [[TSAppInfo alloc] initWithAppBundlePath:appPath];
-			[appInfo sync_loadBasicInfo];
-			if(appInfo) [appInfos addObject:appInfo];
-		} @catch(NSException* e) {
-			NSLog(@"Skipping %@: %@", appPath, e);
-		}
-	}
-
-	if(_searchKey && ![_searchKey isEqualToString:@""])
-	{
-		[appInfos enumerateObjectsWithOptions:NSEnumerationReverse usingBlock:^(TSAppInfo* appInfo, NSUInteger idx, BOOL* stop)
-		{
-			NSString* appName = [appInfo displayName];
-			BOOL nameMatch = [appName rangeOfString:_searchKey options:NSCaseInsensitiveSearch range:NSMakeRange(0, [appName length]) locale:[NSLocale currentLocale]].location != NSNotFound;
-			if(!nameMatch)
-			{
-				[appInfos removeObjectAtIndex:idx];
-			}
-		}];
-	}
-
-	[appInfos sortUsingComparator:^(TSAppInfo* appInfoA, TSAppInfo* appInfoB)
-	{
-		return [[appInfoA displayName] localizedStandardCompare:[appInfoB displayName]];
-	}];
-
-	_cachedAppInfos = appInfos.copy;
+	static UIImage* placeholder = nil;
+	static dispatch_once_t onceToken;
+	dispatch_once(&onceToken, ^{
+		placeholder = [UIImage systemImageNamed:@"square.stack.3d.up.fill"];
+	});
+	return placeholder;
 }
 
-- (instancetype)init
+#pragma mark - App cell
+
+@interface TSAppTableViewCell : UITableViewCell
+@property (nonatomic, strong) UIImageView* appIconView;
+@property (nonatomic, strong) UILabel* nameLabel;
+@property (nonatomic, strong) UILabel* idLabel;
+@property (nonatomic, strong) UILabel* versionLabel;
+@property (nonatomic, strong) UILabel* stateLabel;
+@end
+
+@implementation TSAppTableViewCell
+
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString*)reuseIdentifier
 {
-	self = [super init];
+	self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
 	if(self)
 	{
-		TSLLaunchLog(@"app table init start");
-		@try {
-			[self loadAppInfos];
-		} @catch(NSException* e) {
-			NSLog(@"loadAppInfos failed: %@", e);
-		}
-		_placeholderIcon = TSApplicationIconImage(@"com.apple.WebSheet") ?: [UIImage systemImageNamed:@"square.stack.3d.up.fill"];
-		_cachedIcons = [NSMutableDictionary new];
-		[[LSApplicationWorkspace defaultWorkspace] addObserver:self];
-		TSLLaunchLog([NSString stringWithFormat:@"app table init done, apps=%lu placeholder=%@", (unsigned long)_cachedAppInfos.count, _placeholderIcon ? @"yes" : @"no"]);
+		self.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+
+		self.appIconView = [[UIImageView alloc] init];
+		self.appIconView.translatesAutoresizingMaskIntoConstraints = NO;
+		self.appIconView.contentMode = UIViewContentModeScaleAspectFit;
+		self.appIconView.layer.cornerRadius = 13.0;
+		self.appIconView.layer.cornerCurve = kCACornerCurveContinuous;
+		self.appIconView.layer.masksToBounds = YES;
+		self.appIconView.layer.borderWidth = 0.5;
+		self.appIconView.layer.borderColor = [UIColor separatorColor].CGColor;
+		[self.contentView addSubview:self.appIconView];
+
+		self.nameLabel = [[UILabel alloc] init];
+		self.nameLabel.translatesAutoresizingMaskIntoConstraints = NO;
+		self.nameLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+		self.nameLabel.textColor = [UIColor labelColor];
+		self.nameLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+		[self.contentView addSubview:self.nameLabel];
+
+		self.idLabel = [[UILabel alloc] init];
+		self.idLabel.translatesAutoresizingMaskIntoConstraints = NO;
+		self.idLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightRegular];
+		self.idLabel.textColor = [UIColor secondaryLabelColor];
+		self.idLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
+		[self.contentView addSubview:self.idLabel];
+
+		self.versionLabel = [[UILabel alloc] init];
+		self.versionLabel.translatesAutoresizingMaskIntoConstraints = NO;
+		self.versionLabel.font = [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightMedium];
+		self.versionLabel.textColor = [UIColor secondaryLabelColor];
+		self.versionLabel.textAlignment = NSTextAlignmentRight;
+		self.versionLabel.text = @"";
+		[self.contentView addSubview:self.versionLabel];
+
+		self.stateLabel = [[UILabel alloc] init];
+		self.stateLabel.translatesAutoresizingMaskIntoConstraints = NO;
+		self.stateLabel.font = [UIFont systemFontOfSize:10.5 weight:UIFontWeightBold];
+		self.stateLabel.textAlignment = NSTextAlignmentCenter;
+		self.stateLabel.layer.cornerRadius = 6.0;
+		self.stateLabel.layer.cornerCurve = kCACornerCurveContinuous;
+		self.stateLabel.layer.masksToBounds = YES;
+		self.stateLabel.text = @"";
+		[self.contentView addSubview:self.stateLabel];
+
+		[NSLayoutConstraint activateConstraints:@[
+			[self.appIconView.leadingAnchor constraintEqualToAnchor:self.contentView.layoutMarginsGuide.leadingAnchor],
+			[self.appIconView.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
+			[self.appIconView.widthAnchor constraintEqualToConstant:52],
+			[self.appIconView.heightAnchor constraintEqualToConstant:52],
+
+			[self.nameLabel.leadingAnchor constraintEqualToAnchor:self.appIconView.trailingAnchor constant:12],
+			[self.nameLabel.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:11],
+			[self.nameLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.versionLabel.leadingAnchor constant:-6],
+
+			[self.versionLabel.trailingAnchor constraintEqualToAnchor:self.contentView.layoutMarginsGuide.trailingAnchor],
+			[self.versionLabel.centerYAnchor constraintEqualToAnchor:self.nameLabel.centerYAnchor],
+			[self.versionLabel.widthAnchor constraintGreaterThanOrEqualToConstant:34],
+
+			[self.idLabel.leadingAnchor constraintEqualToAnchor:self.nameLabel.leadingAnchor],
+			[self.idLabel.topAnchor constraintEqualToAnchor:self.nameLabel.bottomAnchor constant:2],
+			[self.idLabel.trailingAnchor constraintEqualToAnchor:self.stateLabel.leadingAnchor constant:-6],
+
+			[self.stateLabel.trailingAnchor constraintEqualToAnchor:self.contentView.layoutMarginsGuide.trailingAnchor],
+			[self.stateLabel.centerYAnchor constraintEqualToAnchor:self.idLabel.centerYAnchor],
+			[self.stateLabel.widthAnchor constraintGreaterThanOrEqualToConstant:54],
+			[self.stateLabel.heightAnchor constraintEqualToConstant:18]
+		]];
 	}
 	return self;
 }
 
-- (void)dealloc
+- (void)configureWithAppInfo:(TSAppInfo*)appInfo icon:(UIImage*)icon
 {
-	[[LSApplicationWorkspace defaultWorkspace] removeObserver:self];
-}
+	self.nameLabel.text = [appInfo displayName] ?: @"Unknown";
+	self.idLabel.text = [appInfo bundleIdentifier] ?: @"(no bundle id)";
+	NSString* version = [appInfo versionString];
+	self.versionLabel.text = version.length ? [NSString stringWithFormat:@"v%@", version] : @"";
+	self.appIconView.image = icon ?: TSPlaceholderIcon();
 
-- (void)reloadTable
-{
-	[self loadAppInfos];
-	dispatch_async(dispatch_get_main_queue(), ^
+	NSString* state = [appInfo registrationState];
+	if([state isEqualToString:@"System"])
 	{
-		[self.tableView reloadData];
-	});
+		self.stateLabel.text = @" SYSTEM ";
+		self.stateLabel.textColor = [UIColor systemGreenColor];
+		self.stateLabel.backgroundColor = [[UIColor systemGreenColor] colorWithAlphaComponent:0.15];
+	}
+	else if([state isEqualToString:@"User"])
+	{
+		self.stateLabel.text = @" USER ";
+		self.stateLabel.textColor = [UIColor systemOrangeColor];
+		self.stateLabel.backgroundColor = [[UIColor systemOrangeColor] colorWithAlphaComponent:0.15];
+	}
+	else
+	{
+		self.stateLabel.text = @"  ";
+		self.stateLabel.backgroundColor = [UIColor clearColor];
+	}
 }
 
-- (void)loadView
+@end
+
+#pragma mark - Header view
+
+@interface TSAppsHeaderView : UIView
+@property (nonatomic, strong) UILabel* titleLabel;
+@property (nonatomic, strong) UILabel* subtitleLabel;
+@end
+
+@implementation TSAppsHeaderView
+
+- (instancetype)initWithFrame:(CGRect)frame
 {
-	[super loadView];
-	[[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(reloadTable) name:@"ApplicationsChanged" object:nil];
+	self = [super initWithFrame:frame];
+	if(self)
+	{
+		self.titleLabel = [[UILabel alloc] init];
+		self.titleLabel.font = [UIFont systemFontOfSize:26 weight:UIFontWeightBold];
+		self.titleLabel.textColor = [UIColor labelColor];
+		self.titleLabel.text = @"TrollStore Lite";
+		[self addSubview:self.titleLabel];
+
+		self.subtitleLabel = [[UILabel alloc] init];
+		self.subtitleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+		self.subtitleLabel.textColor = [UIColor secondaryLabelColor];
+		self.subtitleLabel.text = @"iOS 27 ready";
+		[self addSubview:self.subtitleLabel];
+	}
+	return self;
+}
+
+- (void)layoutSubviews
+{
+	[super layoutSubviews];
+	CGFloat inset = 20.0;
+	CGFloat width = self.bounds.size.width - inset * 2;
+	self.titleLabel.frame = CGRectMake(inset, 14, width, 32);
+	self.subtitleLabel.frame = CGRectMake(inset, 48, width, 18);
+}
+
+@end
+
+#pragma mark - Apps controller
+
+@interface TSAppTableViewController ()
+{
+	NSArray<TSAppInfo*>* _cachedAppInfos;
+	NSMutableDictionary<NSString*, UIImage*>* _cachedIcons;
+	UISearchController* _searchController;
+	NSString* _searchKey;
+	TSAppsHeaderView* _headerView;
+}
+@end
+
+@implementation TSAppTableViewController
+
+- (instancetype)init
+{
+	return [super initWithStyle:UITableViewStyleInsetGrouped];
 }
 
 - (void)viewDidLoad
 {
 	[super viewDidLoad];
-	
+
+	self.title = @"Apps";
+	self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
+	self.tableView.separatorInset = UIEdgeInsetsMake(0, 78, 0, 0);
+	self.tableView.rowHeight = 76.0;
 	self.tableView.allowsMultipleSelectionDuringEditing = NO;
 	self.tableView.tableFooterView = [[UIView alloc] initWithFrame:CGRectZero];
 
-	[self _setUpNavigationBar];
-	[self _setUpSearchBar];
+	_cachedAppInfos = @[];
+	_cachedIcons = [NSMutableDictionary new];
+
+	[self setUpHeader];
+	[self setUpNavigationBar];
+	[self setUpSearchBar];
+
+	[[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(reloadAppsAsync) name:@"ApplicationsChanged" object:nil];
+	[[LSApplicationWorkspace defaultWorkspace] addObserver:self];
+
+	[self reloadAppsAsync];
 }
 
-- (void)_setUpNavigationBar
+- (void)dealloc
 {
-	UIAction* installFromFileAction = [UIAction actionWithTitle:@"Install IPA File" image:[UIImage systemImageNamed:@"doc.badge.plus"] identifier:@"InstallIPAFile" handler:^(__kindof UIAction *action)
-	{
-		dispatch_async(dispatch_get_main_queue(), ^
-		{
-			UTType* ipaType = [UTType typeWithFilenameExtension:@"ipa" conformingToType:UTTypeData];
-			UTType* tipaType = [UTType typeWithFilenameExtension:@"tipa" conformingToType:UTTypeData];
-
-			UIDocumentPickerViewController* documentPickerVC = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[ipaType, tipaType]];
-			documentPickerVC.allowsMultipleSelection = NO;
-			documentPickerVC.delegate = self;
-
-			[TSPresentationDelegate presentViewController:documentPickerVC animated:YES completion:nil];
-		});
-	}];
-
-	UIAction* installFromURLAction = [UIAction actionWithTitle:@"Install from URL" image:[UIImage systemImageNamed:@"link.badge.plus"] identifier:@"InstallFromURL" handler:^(__kindof UIAction *action)
-	{
-		dispatch_async(dispatch_get_main_queue(), ^
-		{
-			UIAlertController* installURLController = [UIAlertController alertControllerWithTitle:@"Install from URL" message:@"" preferredStyle:UIAlertControllerStyleAlert];
-
-			[installURLController addTextFieldWithConfigurationHandler:^(UITextField *textField) {
-				textField.placeholder = @"URL";
-			}];
-
-			UIAlertAction* installAction = [UIAlertAction actionWithTitle:@"Install" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action)
-			{
-				NSString* URLString = installURLController.textFields.firstObject.text;
-				NSURL* remoteURL = [NSURL URLWithString:URLString];
-
-				[TSInstallationController handleAppInstallFromRemoteURL:remoteURL completion:nil];
-			}];
-			[installURLController addAction:installAction];
-
-			UIAlertAction* cancelAction = [UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil];
-			[installURLController addAction:cancelAction];
-
-			[TSPresentationDelegate presentViewController:installURLController animated:YES completion:nil];
-		});
-	}];
-
-	UIMenu* installMenu = [UIMenu menuWithChildren:@[installFromFileAction, installFromURLAction]];
-
-	UIBarButtonItem* installBarButtonItem = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"plus"] menu:installMenu];
-	
-	self.navigationItem.rightBarButtonItems = @[installBarButtonItem];
+	[[NSNotificationCenter defaultCenter] removeObserver:self];
+	[[LSApplicationWorkspace defaultWorkspace] removeObserver:self];
 }
 
-- (void)_setUpSearchBar
+- (void)setUpHeader
+{
+	_headerView = [[TSAppsHeaderView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 76)];
+	_headerView.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+	self.tableView.tableHeaderView = _headerView;
+}
+
+- (void)updateHeader
+{
+	_headerView.subtitleLabel.text = [NSString stringWithFormat:@"%lu app%@ installed  •  iOS 27 ready",
+		(unsigned long)_cachedAppInfos.count, _cachedAppInfos.count == 1 ? @"" : @"s"];
+}
+
+- (void)setUpNavigationBar
+{
+	UIAction* installFromFileAction = [UIAction actionWithTitle:@"Install IPA File" image:[UIImage systemImageNamed:@"doc.badge.plus"] identifier:@"InstallIPAFile" handler:^(__kindof UIAction* action)
+	{
+		[self presentDocumentPicker];
+	}];
+
+	UIAction* installFromURLAction = [UIAction actionWithTitle:@"Install from URL" image:[UIImage systemImageNamed:@"link.badge.plus"] identifier:@"InstallFromURL" handler:^(__kindof UIAction* action)
+	{
+		[self presentInstallFromURLAlert];
+	}];
+
+	UIMenu* installMenu = [UIMenu menuWithTitle:@"Install" children:@[installFromFileAction, installFromURLAction]];
+	self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"plus"] menu:installMenu];
+}
+
+- (void)setUpSearchBar
 {
 	_searchController = [[UISearchController alloc] initWithSearchResultsController:nil];
 	_searchController.searchResultsUpdater = self;
@@ -202,363 +294,319 @@ static UIImage* TSApplicationIconImage(NSString* bundleId)
 	self.navigationItem.hidesSearchBarWhenScrolling = YES;
 }
 
-- (void)updateSearchResultsForSearchController:(UISearchController *)searchController
+- (void)presentDocumentPicker
 {
-	dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-		_searchKey = searchController.searchBar.text;
-		[self reloadTable];
+	UTType* ipaType = [UTType typeWithFilenameExtension:@"ipa" conformingToType:UTTypeData];
+	UTType* tipaType = [UTType typeWithFilenameExtension:@"tipa" conformingToType:UTTypeData];
+	UIDocumentPickerViewController* picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[ipaType, tipaType]];
+	picker.allowsMultipleSelection = NO;
+	picker.delegate = self;
+	[TSPresentationDelegate presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)presentInstallFromURLAlert
+{
+	UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Install from URL" message:@"Paste the direct link to an .ipa file" preferredStyle:UIAlertControllerStyleAlert];
+	[alert addTextFieldWithConfigurationHandler:^(UITextField* textField) {
+		textField.placeholder = @"https://example.com/App.ipa";
+		textField.keyboardType = UIKeyboardTypeURL;
+		textField.autocapitalizationType = UITextAutocapitalizationTypeNone;
+		textField.autocorrectionType = UITextAutocorrectionTypeNo;
+	}];
+	[alert addAction:[UIAlertAction actionWithTitle:@"Install" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action) {
+		NSString* urlString = alert.textFields.firstObject.text;
+		NSURL* remoteURL = [NSURL URLWithString:urlString];
+		if(remoteURL)
+		{
+			[TSInstallationController handleAppInstallFromRemoteURL:remoteURL completion:nil];
+		}
+	}]];
+	[alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+	[self presentViewController:alert animated:YES completion:nil];
+}
+
+#pragma mark - Loading
+
+- (NSArray<TSAppInfo*>*)loadAppInfos
+{
+	NSArray* appPaths = [[TSApplicationsManager sharedInstance] installedAppPaths] ?: @[];
+	NSMutableArray<TSAppInfo*>* appInfos = [NSMutableArray new];
+	for(NSString* appPath in appPaths)
+	{
+		@try {
+			TSAppInfo* appInfo = [[TSAppInfo alloc] initWithAppBundlePath:appPath];
+			[appInfo sync_loadBasicInfo];
+			if(appInfo) [appInfos addObject:appInfo];
+		} @catch(NSException* e) {
+			NSLog(@"[TrollStoreLite] skipping %@: %@", appPath, e);
+		}
+	}
+	[appInfos sortUsingComparator:^(TSAppInfo* a, TSAppInfo* b) {
+		return [[a displayName] localizedStandardCompare:[b displayName]];
+	}];
+	return appInfos.copy;
+}
+
+- (void)reloadAppsAsync
+{
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+		NSArray<TSAppInfo*>* infos = [self loadAppInfos];
+		dispatch_async(dispatch_get_main_queue(), ^{
+			self->_cachedAppInfos = infos;
+			[self updateHeader];
+			[self.tableView reloadData];
+		});
 	});
 }
 
-- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls
+- (NSArray<TSAppInfo*>*)filteredAppInfos
 {
-	NSString* pathToIPA = urls.firstObject.path;
-	[TSInstallationController presentInstallationAlertIfEnabledForFile:pathToIPA isRemoteInstall:NO completion:nil];
+	if(_searchKey.length == 0) return _cachedAppInfos;
+	NSMutableArray<TSAppInfo*>* out = [NSMutableArray new];
+	for(TSAppInfo* info in _cachedAppInfos)
+	{
+		NSString* name = [info displayName] ?: @"";
+		NSString* bid = [info bundleIdentifier] ?: @"";
+		if([name localizedCaseInsensitiveContainsString:_searchKey] || [bid localizedCaseInsensitiveContainsString:_searchKey])
+		{
+			[out addObject:info];
+		}
+	}
+	return out;
 }
 
-- (void)openAppPressedForRowAtIndexPath:(NSIndexPath*)indexPath enableJIT:(BOOL)enableJIT
+- (UIImage*)iconForAppInfo:(TSAppInfo*)appInfo
 {
-	TSApplicationsManager* appsManager = [TSApplicationsManager sharedInstance];
-
-	TSAppInfo* appInfo = _cachedAppInfos[indexPath.row];
 	NSString* appId = [appInfo bundleIdentifier];
-	BOOL didOpen = [appsManager openApplicationWithBundleID:appId];
-
-	// if we failed to open the app, show an alert
-	if(!didOpen)
+	if(appId)
 	{
-		NSString* failMessage = @"";
-		if([[appInfo registrationState] isEqualToString:@"User"])
+		UIImage* cached = _cachedIcons[appId];
+		if(cached) return cached;
+		UIImage* icon = imageWithSize(TSSystemIconForBundleId(appId), CGSizeMake(58, 58));
+		if(!icon)
 		{
-			failMessage = @"This app was not able to launch because it has a \"User\" registration state, register it as \"System\" and try again.";
+			@try { icon = imageWithSize([appInfo iconForSize:CGSizeMake(29, 29)], CGSizeMake(58, 58)); } @catch(NSException* e) { icon = nil; }
 		}
-
-		NSString* failTitle = [NSString stringWithFormat:@"Failed to open %@", appId];
-		UIAlertController* didFailController = [UIAlertController alertControllerWithTitle:failTitle message:failMessage preferredStyle:UIAlertControllerStyleAlert];
-		UIAlertAction* cancelAction = [UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil];
-
-		[didFailController addAction:cancelAction];
-		[TSPresentationDelegate presentViewController:didFailController animated:YES completion:nil];
+		if(icon && appId) _cachedIcons[appId] = icon;
+		return icon;
 	}
-	else if (enableJIT)
-	{
-		int ret = [appsManager enableJITForBundleID:appId];
-		if (ret != 0)
-		{
-			UIAlertController* errorAlert = [UIAlertController alertControllerWithTitle:@"Error" message:[NSString stringWithFormat:@"Error enabling JIT: trollstorehelper returned %d", ret] preferredStyle:UIAlertControllerStyleAlert];
-			UIAlertAction* closeAction = [UIAlertAction actionWithTitle:@"Close" style:UIAlertActionStyleDefault handler:nil];
-			[errorAlert addAction:closeAction];
-			[TSPresentationDelegate presentViewController:errorAlert animated:YES completion:nil];
-		}
-	}
+	return nil;
 }
 
-- (void)showDetailsPressedForRowAtIndexPath:(NSIndexPath*)indexPath
-{
-	TSAppInfo* appInfo = _cachedAppInfos[indexPath.row];
+#pragma mark - Table data
 
-	[appInfo loadInfoWithCompletion:^(NSError* error)
-	{
-		dispatch_async(dispatch_get_main_queue(), ^
-		{
-			if(!error)
-			{
-				UIAlertController* detailsAlert = [UIAlertController alertControllerWithTitle:@"" message:@"" preferredStyle:UIAlertControllerStyleAlert];
-				detailsAlert.attributedTitle = [appInfo detailedInfoTitle];
-				detailsAlert.attributedMessage = [appInfo detailedInfoDescription];
-
-				UIAlertAction* closeAction = [UIAlertAction actionWithTitle:@"Close" style:UIAlertActionStyleDefault handler:nil];
-				[detailsAlert addAction:closeAction];
-
-				[TSPresentationDelegate presentViewController:detailsAlert animated:YES completion:nil];
-			}
-			else
-			{
-				UIAlertController* errorAlert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Parse Error %ld", error.code] message:error.localizedDescription preferredStyle:UIAlertControllerStyleAlert];
-				UIAlertAction* closeAction = [UIAlertAction actionWithTitle:@"Close" style:UIAlertActionStyleDefault handler:nil];
-				[errorAlert addAction:closeAction];
-
-				[TSPresentationDelegate presentViewController:errorAlert animated:YES completion:nil];
-			}
-		});
-	}];
-}
-
-- (void)changeAppRegistrationForRowAtIndexPath:(NSIndexPath*)indexPath toState:(NSString*)newState
-{
-	TSAppInfo* appInfo = _cachedAppInfos[indexPath.row];
-
-	if([newState isEqualToString:@"User"])
-	{
-		NSString* title = [NSString stringWithFormat:@"Switching '%@' to \"User\" Registration", [appInfo displayName]];
-		UIAlertController* confirmationAlert = [UIAlertController alertControllerWithTitle:title message:@"Switching this app to a \"User\" registration will make it unlaunchable after the next respring because the bugs exploited in TrollStore only affect apps registered as \"System\".\nThe purpose of this option is to make the app temporarily show up in settings, so you can adjust the settings and then switch it back to a \"System\" registration (TrollStore installed apps do not show up in settings otherwise). Additionally, the \"User\" registration state is also useful to temporarily fix iTunes file sharing, which also doesn't work for TrollStore installed apps otherwise.\nWhen you're done making the changes you need and want the app to become launchable again, you will need to switch it back to \"System\" state in TrollStore." preferredStyle:UIAlertControllerStyleAlert];
-
-		UIAlertAction* switchToUserAction = [UIAlertAction actionWithTitle:@"Switch to \"User\"" style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action)
-		{
-			[[TSApplicationsManager sharedInstance] changeAppRegistration:[appInfo bundlePath] toState:newState];
-			[appInfo sync_loadBasicInfo];
-		}];
-
-		[confirmationAlert addAction:switchToUserAction];
-
-		UIAlertAction* cancelAction = [UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil];
-
-		[confirmationAlert addAction:cancelAction];
-
-		[TSPresentationDelegate presentViewController:confirmationAlert animated:YES completion:nil];
-	}
-	else
-	{
-		[[TSApplicationsManager sharedInstance] changeAppRegistration:[appInfo bundlePath] toState:newState];
-		[appInfo sync_loadBasicInfo];
-
-		NSString* title = [NSString stringWithFormat:@"Switched '%@' to \"System\" Registration", [appInfo displayName]];
-
-		UIAlertController* infoAlert = [UIAlertController alertControllerWithTitle:title message:@"The app has been switched to the \"System\" registration state and will become launchable again after a respring." preferredStyle:UIAlertControllerStyleAlert];
-
-		UIAlertAction* respringAction = [UIAlertAction actionWithTitle:@"Respring" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action)
-		{
-			respring();
-		}];
-
-		[infoAlert addAction:respringAction];
-
-		UIAlertAction* closeAction = [UIAlertAction actionWithTitle:@"Close" style:UIAlertActionStyleDefault handler:nil];
-
-		[infoAlert addAction:closeAction];
-
-		[TSPresentationDelegate presentViewController:infoAlert animated:YES completion:nil];
-	}
-}
-
-- (void)uninstallPressedForRowAtIndexPath:(NSIndexPath*)indexPath
-{
-	TSApplicationsManager* appsManager = [TSApplicationsManager sharedInstance];
-
-	TSAppInfo* appInfo = _cachedAppInfos[indexPath.row];
-
-	NSString* appPath = [appInfo bundlePath];
-	NSString* appId = [appInfo bundleIdentifier];
-	NSString* appName = [appInfo displayName];
-
-	UIAlertController* confirmAlert = [UIAlertController alertControllerWithTitle:@"Confirm Uninstallation" message:[NSString stringWithFormat:@"Uninstalling the app '%@' will delete the app and all data associated to it.", appName] preferredStyle:UIAlertControllerStyleAlert];
-
-	UIAlertAction* uninstallAction = [UIAlertAction actionWithTitle:@"Uninstall" style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action)
-	{
-		if(appId)
-		{
-			[appsManager uninstallApp:appId];
-		}
-		else
-		{
-			[appsManager uninstallAppByPath:appPath];
-		}
-	}];
-	[confirmAlert addAction:uninstallAction];
-
-	UIAlertAction* cancelAction = [UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil];
-	[confirmAlert addAction:cancelAction];
-
-	[TSPresentationDelegate presentViewController:confirmAlert animated:YES completion:nil];
-}
-
-- (void)deselectRow
-{
-	[self.tableView deselectRowAtIndexPath:[self.tableView indexPathForSelectedRow] animated:YES];
-}
-
-#pragma mark - Table view data source
-
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView
+- (NSInteger)numberOfSectionsInTableView:(UITableView*)tableView
 {
 	return 1;
 }
 
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
+- (NSInteger)tableView:(UITableView*)tableView numberOfRowsInSection:(NSInteger)section
 {
-	return _cachedAppInfos.count;
+	return [self filteredAppInfos].count;
 }
 
-- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection
+- (NSString*)tableView:(UITableView*)tableView titleForFooterInSection:(NSInteger)section
 {
-	[self reloadTable];
+	if(_cachedAppInfos.count == 0)
+	{
+		return @"No apps installed through TrollStore Lite yet. Tap + to install an unsigned .ipa, or open one from Files and share it with TrollStore Lite.";
+	}
+	return @"Tap an app for details, actions and the Entitlement Manager. Swipe left to uninstall.";
 }
 
-- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
+- (UITableViewCell*)tableView:(UITableView*)tableView cellForRowAtIndexPath:(NSIndexPath*)indexPath
 {
-	UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ApplicationCell"];
-	if(!cell) {
-		cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"ApplicationCell"];
-	}
-
-	if(!indexPath || indexPath.row > (_cachedAppInfos.count - 1)) return cell;
-
-	TSAppInfo* appInfo = _cachedAppInfos[indexPath.row];
-	NSString* appId = [appInfo bundleIdentifier];
-	NSString* appVersion = [appInfo versionString];
-
-	// Configure the cell...
-	cell.textLabel.text = [appInfo displayName];
-	cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ • %@", appVersion, appId];
-	cell.imageView.layer.borderWidth = 1;
-	cell.imageView.layer.borderColor = [UIColor.labelColor colorWithAlphaComponent:0.1].CGColor;
-	cell.imageView.layer.cornerRadius = 13.5;
-	cell.imageView.layer.masksToBounds = YES;
-	cell.imageView.layer.cornerCurve = kCACornerCurveContinuous;
-
-	if(appId)
+	TSAppTableViewCell* cell = (TSAppTableViewCell*)[tableView dequeueReusableCellWithIdentifier:@"TSAppCell"];
+	if(!cell)
 	{
-		UIImage* cachedIcon = _cachedIcons[appId];
-		if(cachedIcon)
-		{
-			cell.imageView.image = cachedIcon;
-		}
-		else
-		{
-			cell.imageView.image = _placeholderIcon;
-			dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^
-			{
-				UIImage* iconImage = imageWithSize(TSApplicationIconImage(appId), _placeholderIcon.size) ?: _placeholderIcon;
-				if(appId && iconImage) _cachedIcons[appId] = iconImage;
-				dispatch_async(dispatch_get_main_queue(), ^{
-					NSIndexPath *curIndexPath = [NSIndexPath indexPathForRow:[_cachedAppInfos indexOfObject:appInfo] inSection:0];
-					UITableViewCell *curCell = [tableView cellForRowAtIndexPath:curIndexPath];
-					if(curCell)
-					{
-						curCell.imageView.image = iconImage;
-						[curCell setNeedsLayout];
-					}
-				});
-			});
-		}
+		cell = [[TSAppTableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"TSAppCell"];
 	}
-	else
+	NSArray<TSAppInfo*>* list = [self filteredAppInfos];
+	if(indexPath.row < (NSInteger)list.count)
 	{
-		cell.imageView.image = _placeholderIcon;
+		TSAppInfo* info = list[indexPath.row];
+		[cell configureWithAppInfo:info icon:[self iconForAppInfo:info]];
 	}
-
-	cell.preservesSuperviewLayoutMargins = NO;
-	cell.separatorInset = UIEdgeInsetsZero;
-	cell.layoutMargins = UIEdgeInsetsZero;
-
 	return cell;
 }
 
-- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath
+#pragma mark - Selection
+
+- (void)tableView:(UITableView*)tableView didSelectRowAtIndexPath:(NSIndexPath*)indexPath
 {
-	return 80.0f;
+	[tableView deselectRowAtIndexPath:indexPath animated:YES];
+	NSArray<TSAppInfo*>* list = [self filteredAppInfos];
+	if(indexPath.row >= (NSInteger)list.count) return;
+	TSAppInfo* info = list[indexPath.row];
+	TSAppDetailViewController* detail = [[TSAppDetailViewController alloc] initWithAppInfo:info];
+	[self.navigationController pushViewController:detail animated:YES];
 }
 
-- (void)tableView:(UITableView *)tableView commitEditingStyle:(UITableViewCellEditingStyle)editingStyle forRowAtIndexPath:(NSIndexPath *)indexPath
+- (UIContextMenuConfiguration*)tableView:(UITableView*)tableView contextMenuConfigurationForRowAtIndexPath:(NSIndexPath*)indexPath point:(CGPoint)point
 {
-	if(editingStyle == UITableViewCellEditingStyleDelete)
+	NSArray<TSAppInfo*>* list = [self filteredAppInfos];
+	if(indexPath.row >= (NSInteger)list.count) return nil;
+	TSAppInfo* info = list[indexPath.row];
+
+	return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil actionProvider:^UIMenu* _Nullable(NSArray<UIMenuElement*>* _Nonnull suggestedActions)
 	{
-		[self uninstallPressedForRowAtIndexPath:indexPath];
-	}
-}
-
-- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath
-{
-	TSAppInfo* appInfo = _cachedAppInfos[indexPath.row];
-
-	NSString* appId = [appInfo bundleIdentifier];
-	NSString* appName = [appInfo displayName];
-
-	UIAlertController* appSelectAlert = [UIAlertController alertControllerWithTitle:appName?:@"" message:appId?:@"" preferredStyle:UIAlertControllerStyleActionSheet];
-
-	UIAlertAction* openAction = [UIAlertAction actionWithTitle:@"Open" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action)
-	{
-		[self openAppPressedForRowAtIndexPath:indexPath enableJIT:NO];
-		[self deselectRow];
-	}];
-	[appSelectAlert addAction:openAction];
-
-	if ([appInfo isDebuggable])
-	{
-		UIAlertAction* openWithJITAction = [UIAlertAction actionWithTitle:@"Open with JIT" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action)
+		NSMutableArray<UIMenuElement*>* actions = [NSMutableArray new];
+		[actions addObject:[UIAction actionWithTitle:@"Open" image:[UIImage systemImageNamed:@"arrow.up.forward.app"] identifier:nil handler:^(__kindof UIAction* a) {
+			[self openApp:info enableJIT:NO];
+		}]];
+		if([info isDebuggable])
 		{
-			[self openAppPressedForRowAtIndexPath:indexPath enableJIT:YES];
-			[self deselectRow];
-		}];
-		[appSelectAlert addAction:openWithJITAction];
-	}
-
-	UIAlertAction* showDetailsAction = [UIAlertAction actionWithTitle:@"Show Details" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action)
-	{
-		[self showDetailsPressedForRowAtIndexPath:indexPath];
-		[self deselectRow];
+			[actions addObject:[UIAction actionWithTitle:@"Open with JIT" image:[UIImage systemImageNamed:@"bolt.fill"] identifier:nil handler:^(__kindof UIAction* a) {
+				[self openApp:info enableJIT:YES];
+			}]];
+		}
+		[actions addObject:[UIAction actionWithTitle:@"Entitlement Manager" image:[UIImage systemImageNamed:@"key.fill"] identifier:nil handler:^(__kindof UIAction* a) {
+			[self showEntitlementManagerForAppInfo:info];
+		}]];
+		[actions addObject:[UIAction actionWithTitle:@"Details" image:[UIImage systemImageNamed:@"info.circle"] identifier:nil handler:^(__kindof UIAction* a) {
+			TSAppDetailViewController* detail = [[TSAppDetailViewController alloc] initWithAppInfo:info];
+			[self.navigationController pushViewController:detail animated:YES];
+		}]];
+		UIMenu* destructive = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
+			[UIAction actionWithTitle:@"Uninstall" image:[UIImage systemImageNamed:@"trash"] identifier:nil handler:^(__kindof UIAction* a) {
+				[self confirmUninstallApp:info];
+			}]
+		]];
+		[actions addObject:destructive];
+		return [UIMenu menuWithTitle:@"" children:actions];
 	}];
-	[appSelectAlert addAction:showDetailsAction];
-
-	UIAlertAction* entitlementManagerAction = [UIAlertAction actionWithTitle:@"Entitlement Manager" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action)
-	{
-		TSEntitlementManagerController* entVC = [[TSEntitlementManagerController alloc] initWithAppInfo:appInfo];
-		UINavigationController* entNav = [[UINavigationController alloc] initWithRootViewController:entVC];
-		[TSPresentationDelegate presentViewController:entNav animated:YES completion:nil];
-		[self deselectRow];
-	}];
-	[appSelectAlert addAction:entitlementManagerAction];
-
-	NSString* switchState;
-	NSString* registrationState = [appInfo registrationState];
-	UIAlertActionStyle switchActionStyle = 0;
-	if([registrationState isEqualToString:@"System"])
-	{
-		switchState = @"User";
-		switchActionStyle = UIAlertActionStyleDestructive;
-	}
-	else if([registrationState isEqualToString:@"User"])
-	{
-		switchState = @"System";
-		switchActionStyle = UIAlertActionStyleDefault;
-	}
-
-	UIAlertAction* switchRegistrationAction = [UIAlertAction actionWithTitle:[NSString stringWithFormat:@"Switch to \"%@\" Registration", switchState] style:switchActionStyle handler:^(UIAlertAction* action)
-	{
-		[self changeAppRegistrationForRowAtIndexPath:indexPath toState:switchState];
-		[self deselectRow];
-	}];
-	[appSelectAlert addAction:switchRegistrationAction];
-
-	UIAlertAction* uninstallAction = [UIAlertAction actionWithTitle:@"Uninstall App" style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action)
-	{
-		[self uninstallPressedForRowAtIndexPath:indexPath];
-		[self deselectRow];
-	}];
-	[appSelectAlert addAction:uninstallAction];
-
-	UIAlertAction* cancelAction = [UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction* action)
-	{
-		[self deselectRow];
-	}];
-	[appSelectAlert addAction:cancelAction];
-
-	appSelectAlert.popoverPresentationController.sourceView = tableView;
-	appSelectAlert.popoverPresentationController.sourceRect = [tableView rectForRowAtIndexPath:indexPath];
-
-	[TSPresentationDelegate presentViewController:appSelectAlert animated:YES completion:nil];
 }
 
-- (void)purgeCachedIconsForApps:(NSArray <LSApplicationProxy *>*)apps
+- (UISwipeActionsConfiguration*)tableView:(UITableView*)tableView trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath*)indexPath
 {
-	for (LSApplicationProxy *appProxy in apps) {
-		NSString *appId = appProxy.bundleIdentifier;
-		if (_cachedIcons[appId]) {
-			[_cachedIcons removeObjectForKey:appId];
+	NSArray<TSAppInfo*>* list = [self filteredAppInfos];
+	if(indexPath.row >= (NSInteger)list.count) return nil;
+	TSAppInfo* info = list[indexPath.row];
+
+	UIContextualAction* uninstall = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive title:@"Uninstall" handler:^(UIContextualAction* action, UIView* sourceView, void (^completionHandler)(BOOL)) {
+		[self confirmUninstallApp:info];
+		completionHandler(YES);
+	}];
+	uninstall.image = [UIImage systemImageNamed:@"trash"];
+
+	UIContextualAction* entitle = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:@"Entitlements" handler:^(UIContextualAction* action, UIView* sourceView, void (^completionHandler)(BOOL)) {
+		[self showEntitlementManagerForAppInfo:info];
+		completionHandler(YES);
+	}];
+	entitle.image = [UIImage systemImageNamed:@"key.fill"];
+	entitle.backgroundColor = [UIColor systemGreenColor];
+
+	return [UISwipeActionsConfiguration configurationWithActions:@[uninstall, entitle]];
+}
+
+- (UISwipeActionsConfiguration*)tableView:(UITableView*)tableView leadingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath*)indexPath
+{
+	NSArray<TSAppInfo*>* list = [self filteredAppInfos];
+	if(indexPath.row >= (NSInteger)list.count) return nil;
+	TSAppInfo* info = list[indexPath.row];
+
+	UIContextualAction* open = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:@"Open" handler:^(UIContextualAction* action, UIView* sourceView, void (^completionHandler)(BOOL)) {
+		[self openApp:info enableJIT:NO];
+		completionHandler(YES);
+	}];
+	open.image = [UIImage systemImageNamed:@"arrow.up.forward.app"];
+	open.backgroundColor = [UIColor systemGreenColor];
+
+	return [UISwipeActionsConfiguration configurationWithActions:@[open]];
+}
+
+#pragma mark - Actions
+
+- (void)openApp:(TSAppInfo*)info enableJIT:(BOOL)enableJIT
+{
+	TSApplicationsManager* appsManager = [TSApplicationsManager sharedInstance];
+	NSString* appId = [info bundleIdentifier];
+	BOOL didOpen = [appsManager openApplicationWithBundleID:appId];
+
+	if(!didOpen)
+	{
+		NSString* failMessage = @"";
+		if([[info registrationState] isEqualToString:@"User"])
+		{
+			failMessage = @"This app was not able to launch because it has a \"User\" registration state, register it as \"System\" and try again.";
+		}
+		UIAlertController* alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Failed to open %@", appId] message:failMessage preferredStyle:UIAlertControllerStyleAlert];
+		[alert addAction:[UIAlertAction actionWithTitle:@"Close" style:UIAlertActionStyleCancel handler:nil]];
+		[TSPresentationDelegate presentViewController:alert animated:YES completion:nil];
+	}
+	else if(enableJIT)
+	{
+		int ret = [appsManager enableJITForBundleID:appId];
+		if(ret != 0)
+		{
+			UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Error" message:[NSString stringWithFormat:@"Error enabling JIT: trollstorehelper returned %d", ret] preferredStyle:UIAlertControllerStyleAlert];
+			[alert addAction:[UIAlertAction actionWithTitle:@"Close" style:UIAlertActionStyleDefault handler:nil]];
+			[TSPresentationDelegate presentViewController:alert animated:YES completion:nil];
 		}
 	}
 }
 
-- (void)applicationsDidInstall:(NSArray <LSApplicationProxy *>*)apps
+- (void)showEntitlementManagerForAppInfo:(TSAppInfo*)info
 {
-	[self purgeCachedIconsForApps:apps];
-	[self reloadTable];
+	TSEntitlementManagerController* entVC = [[TSEntitlementManagerController alloc] initWithAppInfo:info];
+	UINavigationController* nav = [[UINavigationController alloc] initWithRootViewController:entVC];
+	[TSPresentationDelegate presentViewController:nav animated:YES completion:nil];
 }
 
-- (void)applicationsDidUninstall:(NSArray <LSApplicationProxy *>*)apps
+- (void)confirmUninstallApp:(TSAppInfo*)info
+{
+	NSString* appName = [info displayName] ?: @"this app";
+	UIAlertController* confirm = [UIAlertController alertControllerWithTitle:@"Uninstall App?" message:[NSString stringWithFormat:@"Uninstalling '%@' will delete the app and its data.", appName] preferredStyle:UIAlertControllerStyleAlert];
+	[confirm addAction:[UIAlertAction actionWithTitle:@"Uninstall" style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action) {
+		TSApplicationsManager* appsManager = [TSApplicationsManager sharedInstance];
+		NSString* appId = [info bundleIdentifier];
+		if(appId) [appsManager uninstallApp:appId];
+		else [appsManager uninstallAppByPath:[info bundlePath]];
+	}]];
+	[confirm addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+	[self presentViewController:confirm animated:YES completion:nil];
+}
+
+#pragma mark - Search
+
+- (void)updateSearchResultsForSearchController:(UISearchController*)searchController
+{
+	_searchKey = searchController.searchBar.text;
+	[self.tableView reloadData];
+}
+
+#pragma mark - Document picker
+
+- (void)documentPicker:(UIDocumentPickerViewController*)controller didPickDocumentsAtURLs:(NSArray<NSURL*>*)urls
+{
+	NSString* pathToIPA = urls.firstObject.path;
+	if(pathToIPA)
+	{
+		[TSInstallationController presentInstallationAlertIfEnabledForFile:pathToIPA isRemoteInstall:NO completion:nil];
+	}
+}
+
+#pragma mark - LSApplicationWorkspace observer
+
+- (void)purgeCachedIconsForApps:(NSArray<LSApplicationProxy*>*)apps
+{
+	for(LSApplicationProxy* appProxy in apps)
+	{
+		NSString* appId = appProxy.bundleIdentifier;
+		if(appId && _cachedIcons[appId]) [_cachedIcons removeObjectForKey:appId];
+	}
+}
+
+- (void)applicationsDidInstall:(NSArray<LSApplicationProxy*>*)apps
 {
 	[self purgeCachedIconsForApps:apps];
-	[self reloadTable];
+	[self reloadAppsAsync];
+}
+
+- (void)applicationsDidUninstall:(NSArray<LSApplicationProxy*>*)apps
+{
+	[self purgeCachedIconsForApps:apps];
+	[self reloadAppsAsync];
 }
 
 @end

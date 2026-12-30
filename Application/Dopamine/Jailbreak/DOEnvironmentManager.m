@@ -1380,10 +1380,17 @@ static BOOL DOProfileU64(NSDictionary *dict, NSString *key, uint64_t *out)
     NSString *log = _bootstrapper ? [_bootstrapper trollStoreInstallLog] : @"";
     // Append TrollStore Lite's own launch probe log (written by the Lite app on
     // every launch) so the TrollStore panel shows how far the app gets.
-    NSString *launchLog = [NSString stringWithContentsOfFile:@"/var/mobile/Library/Preferences/tslite-launch.log" encoding:NSUTF8StringEncoding error:nil];
-    if (launchLog.length > 0) {
-        if (launchLog.length > 5000) launchLog = [launchLog substringFromIndex:launchLog.length - 5000];
-        log = [log stringByAppendingFormat:@"\n--- TrollStore Lite launch log ---\n%@", launchLog];
+    NSMutableString *launchLogAll = [NSMutableString string];
+    for (NSString *logPath in @[@"/var/mobile/Library/Preferences/tslite-launch.log", @"/tmp/tslite-launch.log"]) {
+        NSString *part = [NSString stringWithContentsOfFile:logPath encoding:NSUTF8StringEncoding error:nil];
+        if (part.length > 0) {
+            if (part.length > 6000) part = [part substringFromIndex:part.length - 6000];
+            [launchLogAll appendFormat:@"[%@]\n%@\n", logPath, part];
+        }
+    }
+    if (launchLogAll.length > 0) {
+        if (launchLogAll.length > 8000) launchLogAll = (NSMutableString *)[launchLogAll substringFromIndex:launchLogAll.length - 8000];
+        log = [log stringByAppendingFormat:@"\n--- TrollStore Lite launch log ---\n%@", launchLogAll];
     }
     return log ?: @"";
 }

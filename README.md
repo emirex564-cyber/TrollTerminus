@@ -19,6 +19,18 @@ Built on Zenmine / Dopamine, rebranded as TrollTerminus, with a fused TrollStore
 - **English only**: the app ships only `en.lproj` and every UI string is English.
 - Profile: `iPhone12,1-24B156.json` + kernelcache/sptm/txm (24B156), check with `scripts/verify_profiles.py`.
 
+## What changed in v1.4.0
+
+- **iOS 27 trust cache fix (same treatment Dopamine gives Sileo)**: every install / reinstall of TrollStore Lite now walks the bundle and adds each Mach-O cdhash to the jailbreak trust cache (`trustcache TrollStoreLite.app => N cdhash(es) added, ret=0` plus a `verify => 0 untrusted left` line in the TrollStore install log). `trollstorehelper` does the same for every app it signs / re-signs (`jbctl trustcache add <cdhash>` via ChOma), so freshly installed or re-signed apps start on the first tap instead of waiting for a spawn hook.
+- **No stale copies**: `installTrollStoreLite` deletes old `/var/containers/Bundle/Application/TrollStoreLite-*` fallback copies before installing. If LaunchServices still resolves the icon to another path, the new build is mirrored there (stamped + trustcached) and re-registered, so a Reinstall can never leave the Home Screen icon pointing at old bits.
+- **Launch can no longer be blocked by removed private frameworks**: the app no longer links `MobileIcons`, `MobileContainerManager` or `CoreTelephony`. `LICreateIconForImage`, `MCMAppContainer` and the CTServer connection are resolved at runtime (`dlsym` / `NSClassFromString`); if iOS 27 dropped any of them the app skips those paths instead of failing to load.
+- **TrollStore Lite UI rewritten for iOS 27** (all UIKit, no nibs, no Preferences):
+  - **Apps tab**: inset-grouped list with header, live search, custom cell (icon · name · bundle id · version · SYSTEM/USER pill), context menu, leading/trailing swipe actions and a push **App detail screen** (header card, info rows, actions, entitlement preview);
+  - **Settings tab**: rebuilt inset-grouped screen (Maintenance · Installation · URL Scheme · About) with matching header;
+  - **Root tab bar** gets the iOS 15+ scroll-edge appearance and tab bar appearance; every screen is exception-guarded with a fallback view.
+- **Crash-proof launch diagnostics**: `main()` opens `/var/mobile/Library/Preferences/tslite-launch.log` and `/tmp/tslite-launch.log` with O_APPEND before anything else, installs `NSSetUncaughtExceptionHandler` + `SA_SIGINFO` handlers for SIGSEGV/SIGBUS/SIGABRT/SIGILL/SIGTRAP/SIGFPE/SIGSYS (signal number, fault address, backtrace), and logs version, pid, uid, iOS version, device and bundle path. The app list loads asynchronously after the first frame instead of inside `init`.
+- Version: installer **1.4.0 (10)**, bundled TrollStore Lite **2.1.2**.
+
 ## What changed in v1.3.4
 
 - **Repacked with explicit directory entries (Info-ZIP `zip -r`)** — every folder (`Payload/`, `Payload/TrollTerminus.app/`, `Frameworks/`, …) is now its own entry in the archive, exactly like an Xcode-exported IPA. This fixes **eSign refusing the IPA with "Unzip Failed"**: eSign's unzipper (SSZipArchive) needs those directory entries, which Python's `zipfile` never wrote.

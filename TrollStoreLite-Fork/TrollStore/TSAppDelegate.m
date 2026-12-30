@@ -1,9 +1,11 @@
 #import "TSAppDelegate.h"
 #import "TSRootViewController.h"
+#import "TSUtil.h"
 
 @implementation TSAppDelegate
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
+	TSLLaunchLog(@"application didFinishLaunching");
 	return YES;
 }
 
