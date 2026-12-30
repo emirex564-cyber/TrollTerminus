@@ -1368,11 +1368,25 @@ static BOOL DOProfileU64(NSDictionary *dict, NSString *key, uint64_t *out)
     }
 }
 
+- (NSError *)installTrollStoreLiteNow
+{
+    if (![self isJailbroken] || !_bootstrapper) {
+        return [NSError errorWithDomain:@"TrollTerminus" code:1 userInfo:@{NSLocalizedDescriptionKey : @"Not jailbroken yet"}];
+    }
+    return [_bootstrapper installTrollStoreLite];
+}
+
 - (void)ensureTrollStoreLite
 {
     if (![self isJailbroken] || !_bootstrapper) return;
     NSError *err = [_bootstrapper installTrollStoreLite];
     if (err) NSLog(@"[TrollTerminus] ensureTrollStoreLite: %@", err);
+}
+
+- (NSString *)trollStoreInstallLog
+{
+    if (!_bootstrapper) return @"";
+    return [_bootstrapper trollStoreInstallLog];
 }
 
 - (NSError *)reinstallPackageManagers

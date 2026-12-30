@@ -50,5 +50,7 @@
 	<true/>
 	<key>com.apple.runningboard.process-state</key>
 	<true/>
+	<key>jb.pmap_cs.custom_trust</key>
+	<string>PMAP_CS_APP_STORE</string>
 </dict>
 </plist>

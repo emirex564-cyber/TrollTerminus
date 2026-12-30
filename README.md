@@ -1,36 +1,79 @@
-# TrollTerminus (IPA: TrollTerminus-unsigned.ipa)
+# TrollTerminus
 
-iPhone 11 · iOS 27.2.1 (24B156) için **Terminus kernel RW + PPL bypass** tabanlı jailbreak uygulaması.
-Zenmine/Dopamine tabanlıdır; **TrollStore Lite fork'u** ile birleştirilmiştir.
+**TrollTerminus Installer (TrollStore Lite)** — a Terminus kernel R/W + PPL bypass based installer for **iPhone 11 · iOS 27.2.1 (24B156)** that installs and manages a patched **TrollStore Lite** fork.
 
-## Özellikler
-- **Jailbreak butonu = "Install TrollStore"**: butona basınca exploit (Terminus) + bootstrap kurulur.
-- **Select Store**: Sileo/Zebra kaldırıldı; tek seçenek **TrollStore Lite** (fork).
-- Jailbreak tamamlanınca TrollStore Lite **/var/jb/Applications/TrollStoreLite.app** altına otomatik kurulur,
-  uicache ile System olarak kayıt edilir, **silinemez** (IsDeletable=NO + /var/jb yolu).
-- **TrollStore Lite fork** (kaynak: TrollStoreLite-Fork/):
-  - ldid gömülü, jb.pmap_cs.custom_trust=PMAP_CS_APP_STORE ile ad-hoc imza → iOS 27 pmap_cs uyumlu.
-  - **Entitlement Manager**: uygulama menüsü → "Entitlement Manager": yetkileri görüntüle,
-    özel entitlement ekle/sil (get-task-allow, platform-application, no-sandbox, tcc, ...),
-    "Apply & Re-sign Now" ile anında yeniden imzala + kaydı yenile.
-  - Kurulumda **Install (System)** / **Install as User** seçenekleri.
-  - Her IPA'yı kurabilir (TrollStore Lite ile aynı yetenekler).
-- **Troll face** ikonu/başlığı, yeşil tema (Zenmine/Dopamine markası kaldırıldı).
-- Profil: iPhone12,1-24B156.json + kernelcache/sptm/txm (24B156), scripts/verify_profiles.py.
+Built on Zenmine / Dopamine, rebranded as TrollTerminus, with a fused TrollStore Lite fork.
 
-## Derleme (bulut Linux)
-    bash scripts/derle.sh          # TrollTerminus IPA'sını (incremental) derler -> dist/TrollTerminus-unsigned.ipa
-    bash scripts/build_trollstorelite.sh   # TrollStore Lite fork -> Embedded/TrollStoreLite.app
+## Features
 
-## Kurulum (telefon)
-1. TrollTerminus-unsigned.ipa'yı LCSign ile imzala, eski Zenmine/TrollTerminus'u silip kur.
-2. Uygulamayı aç → **Install TrollStore** → "Select Store" ekranında **TrollStore Lite**'ı seç → devam et.
-3. Jailbreak bitince TrollStore Lite ana ekrana gelir (silinemez). Onunla istediğin IPA'yı kur;
-   uygulama menüsünden **Entitlement Manager**, **Switch to User/System Registration** kullanılabilir.
+- **Install TrollStore button**: runs the Terminus exploit, builds the bootstrap and installs TrollStore Lite.
+- **Select Store**: Sileo/Zebra are gone; the only store is **TrollStore Lite**.
+- **TrollStore Lite app** is installed to `/var/jb/Applications/TrollStoreLite.app`, registered with `uicache` (System), and cannot be deleted.
+- **TrollStore Lite fork** (source in `TrollStoreLite-Fork/`):
+  - embedded `ldid`, ad-hoc signing with `jb.pmap_cs.custom_trust = PMAP_CS_APP_STORE` → matches the iOS 27 `pmap_cs` trust model for both the app and its root helper;
+  - **Entitlement Manager**: view / add / remove custom entitlements per app, "Apply & Re-sign Now" re-signs the installed binary and refreshes its registry entry;
+  - **Install (System)** / **Install as User** install options;
+  - installs any IPA (custom container install + LaunchServices registration).
+- **TrollStore pane** on the main screen: Open TrollStore Lite, Reinstall TrollStore Lite, Refresh Icons (`uicache`), Respring, and a live install log.
+- **Troll face** icon/brand, green theme. No Dopamine/Zenmine branding left.
+- **English only**: the app ships only `en.lproj` and every UI string is English.
+- Profile: `iPhone12,1-24B156.json` + kernelcache/sptm/txm (24B156), check with `scripts/verify_profiles.py`.
 
-## v1.1 (Installer update)
-- Uygulama adı: **TrollTerminus Installer (Trollstore Lite)**. Ana ekran yeniden tasarlandı (durum kartı, kutucuk menü, yeşil gradyan buton).
-- **Ayarlar ekranı yeniden yazıldı**: iOS 27'de çalışmayan özel Preferences.framework tabanlı liste kaldırıldı; artık native UIKit ayarlar ekranı (exploit seçimi, tweak/JIT/iDownload/jetsam, aksiyonlar, tema, boot logo, kaynak kodu).
-- **"Ortam Başlatılıyor" takılması düzeltildi**: launchd hook enjeksiyonu artık adım adım loglanıyor, jbctl/opainject/launchdhook bekleme adımları zaman aşımına sahip ve bir kez otomatik yeniden deneniyor; hata olursa takılmak yerine opainject çıktısıyla birlikte hata ekranı gösteriliyor.
-- BaseBin (jbctl, opainject, launchdhook, boomerang, libjailbreak...) doğrulanmış upstream zenmine v1.0.5 Xcode derlemesiyle değiştirildi (arm64e ABI v2).
-- Credits ekranı da native UIKit'e taşındı; güncelleme kontrolü kendi deposuna yönlendirildi.
+## What changed in v1.2
+
+- **Settings screen removed.** Its tile is replaced by a **TrollStore** pane (status, open/reinstall/refresh/respring, install log).
+- **All jailbreak wording replaced**: button `Install TrollStore`, state `Installed TrollStore`, log lines `Preparing TrollStore Environment`, etc.
+- **"Set Password" prompt is gone.** `prep_bootstrap.sh` is patched on the fly and shows a TrollStore prompt instead:
+  *Installing TrollStore Lite — TrollStore Lite is being installed to /var/jb/Applications and will appear on your Home Screen.*
+- **TrollStore Lite install fixed and hardened**:
+  - copies `TrollStoreLite.app` to `/var/jb/Applications`, fixes ownership/permissions;
+  - registers with `uicache -p <path>`, `uicache -a`, and `uicache -a -f`;
+  - verifies registration through `LSApplicationProxy`; if still missing, installs a container copy (`/var/containers/Bundle/Application/TrollStoreLite-*/TrollStoreLite.app` + `_TrollStoreLite` marker) and registers that;
+  - re-runs on every app launch while installed and writes a log to `Documents/trollstore-install.log`, shown in the TrollStore pane.
+- **TrollStore Lite patched**:
+  - root helper is now signed with its entitlements (previous build shipped an unsigned helper);
+  - TrollStore Lite app + helper now carry `jb.pmap_cs.custom_trust = PMAP_CS_APP_STORE` so they run under the iOS 27 trust model;
+  - `trollStoreAppPath()` resolves `/var/jb/Applications/TrollStoreLite.app` directly (the old `MCMAppContainer` lookup returned nothing for a rootless system app, which broke the bundled `ldid` path);
+  - fixed **Install as User**: the helper now accepts the leading `user` modifier (before, "Install as User" silently did nothing).
+- **Launchd hook**: if the boomerang handshake times out, the app probes the jbserver (`jbclient_dopamine_is_jailbroken`) and continues when the hook is actually alive, instead of failing/retrying blindly.
+- **English-only app and repository.**
+
+## Build (cloud Linux)
+
+```bash
+bash scripts/build.sh                 # incremental build -> dist/TrollTerminus-unsigned.ipa
+bash scripts/build_trollstorelite.sh   # rebuild the TrollStore Lite fork -> Embedded/TrollStoreLite.app
+```
+
+`scripts/build_trollstorelite.sh` also signs the root helper with `RootHelper/entitlements.plist` using the toolchain `ldid`.
+
+## Install (device)
+
+1. Sign `TrollTerminus-unsigned.ipa` with LCSign, remove the old Zenmine/TrollTerminus app and install it.
+2. Open the app → **Install TrollStore** → on **Select Store** pick **TrollStore Lite** → Continue.
+3. On the TrollStore prompt tap **Install TrollStore**; when it finishes, TrollStore Lite is on the Home Screen in `/var/jb/Applications`.
+4. Open TrollStore Lite and install any IPA (Install as System or Install as User). Entitlement Manager is in the app menu.
+
+## Install (TrollStore Lite)
+
+- `Install (System)` → registers the app as System.
+- `Install as User` → registers the app as User (same layout as official TrollStore: `/var/containers/Bundle/Application/<container>`, marker `_TrollStoreLite`).
+- App menu → **Entitlement Manager** → add custom entitlements, **Apply & Re-sign Now**, then respring.
+
+## Repository layout
+
+- `Application/Dopamine/` — the installer app (Dopamine fork, rebranded, English only)
+- `TrollStoreLite-Fork/` — TrollStore Lite fork (app + root helper + patches)
+- `Embedded/TrollStoreLite.app` — prebuilt TrollStore Lite embedded into the installer bundles
+- `BaseBin/` — basebin (jbctl, libjailbreak, launchdhook, ...)
+- `scripts/` — build scripts and profile verifier
+- `dist/` — built IPA
+
+## Credits
+
+- opa334 — Dopamine, TrollStore, opainject
+- xz4dra — Zenmine
+- EliasGabr — Dopamine-iPhone11 (Terminus support)
+- Évelyne — ElleKit
+- Terminus / momentarius — iOS 27 kernel R/W & PPL bypass
+- Procursus — bootstrap

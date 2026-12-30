@@ -27,6 +27,7 @@
 #import <unistd.h>
 #import <pwd.h>
 #import "NSString+Version.h"
+#import <CoreServices/LSApplicationProxy.h>
 
 #define LIBKRW_DOPAMINE_BUNDLED_VERSION @"2.0.3"
 #define LIBROOT_DOPAMINE_BUNDLED_VERSION @"1.0.1"
@@ -705,23 +706,60 @@ NSString *const bootstrapErrorDomain = @"BootstrapErrorDomain";
     return nil;
 }
 
+static NSString *TTTrollStoreLogDirectory(void)
+{
+    static NSString *dir = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        // Captured before the jailbreak flow changes HOME to /var/root.
+        NSString *home = NSHomeDirectory();
+        dir = [home stringByAppendingPathComponent:@"Documents"];
+        [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    });
+    return dir;
+}
+
+- (void)ttLogTrollStore:(NSString *)line
+{
+    if (!line) return;
+    NSString *logPath = [TTTrollStoreLogDirectory() stringByAppendingPathComponent:@"trollstore-install.log"];
+    NSString *existing = [NSString stringWithContentsOfFile:logPath encoding:NSUTF8StringEncoding error:nil] ?: @"";
+    if (existing.length > 12000) existing = [existing substringFromIndex:existing.length - 12000];
+    NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
+    fmt.dateFormat = @"HH:mm:ss";
+    NSString *stamp = [fmt stringFromDate:[NSDate date]];
+    NSString *updated = [existing stringByAppendingFormat:@"[%@] %@\n", stamp, line];
+    [updated writeToFile:logPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+
+- (NSString *)trollStoreInstallLog
+{
+    NSString *logPath = [TTTrollStoreLogDirectory() stringByAppendingPathComponent:@"trollstore-install.log"];
+    return [NSString stringWithContentsOfFile:logPath encoding:NSUTF8StringEncoding error:nil] ?: @"";
+}
+
 - (NSError *)installTrollStoreLite
 {
     NSString *bundledApp = [[NSBundle mainBundle].bundlePath stringByAppendingPathComponent:@"TrollStoreLite.app"];
-    if (![[NSFileManager defaultManager] fileExistsAtPath:bundledApp]) {
-        return [NSError errorWithDomain:bootstrapErrorDomain code:BootstrapErrorCodeFailedFinalising userInfo:@{NSLocalizedDescriptionKey : @"TrollStoreLite.app is missing from the app bundle"}];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (![fm fileExistsAtPath:bundledApp]) {
+        NSError *missing = [NSError errorWithDomain:bootstrapErrorDomain code:BootstrapErrorCodeFailedFinalising userInfo:@{NSLocalizedDescriptionKey : @"TrollStoreLite.app is missing from the app bundle"}];
+        [self ttLogTrollStore:[NSString stringWithFormat:@"ERROR: %@", missing.localizedDescription]];
+        return missing;
     }
     __block NSError *outErr = nil;
+    __block NSString *summary = nil;
     [[DOEnvironmentManager sharedManager] runAsRoot:^{
         [[DOEnvironmentManager sharedManager] runUnsandboxed:^{
-            NSFileManager *fm = [NSFileManager defaultManager];
+            [self ttLogTrollStore:@"install: begin (copy -> /var/jb/Applications/TrollStoreLite.app)"];
             NSString *appsDir = JBROOT_PATH(@"/Applications");
             NSString *dst = [appsDir stringByAppendingPathComponent:@"TrollStoreLite.app"];
             [fm createDirectoryAtPath:appsDir withIntermediateDirectories:YES attributes:nil error:nil];
             [fm removeItemAtPath:dst error:nil];
             NSError *cpErr = nil;
             if (![fm copyItemAtPath:bundledApp toPath:dst error:&cpErr]) {
-                outErr = cpErr;
+                outErr = cpErr ?: [NSError errorWithDomain:bootstrapErrorDomain code:BootstrapErrorCodeFailedFinalising userInfo:@{NSLocalizedDescriptionKey : @"Failed to copy TrollStoreLite.app"}];
+                [self ttLogTrollStore:[NSString stringWithFormat:@"copy failed: %@", outErr.localizedDescription]];
                 return;
             }
             NSDirectoryEnumerator *en = [fm enumeratorAtPath:dst];
@@ -744,9 +782,44 @@ NSString *const bootstrapErrorDomain = @"BootstrapErrorDomain";
             }
             chown(dst.fileSystemRepresentation, 0, 0);
             chmod(dst.fileSystemRepresentation, 0755);
-            exec_cmd(JBROOT_PATH("/usr/bin/uicache"), "-a", NULL);
+
+            // Register explicitly (-p) and scan all application directories (-a).
+            int r1 = exec_cmd_trusted(JBROOT_PATH("/usr/bin/uicache"), "-p", dst.fileSystemRepresentation, NULL);
+            int r2 = exec_cmd_trusted(JBROOT_PATH("/usr/bin/uicache"), "-a", NULL);
+            [self ttLogTrollStore:[NSString stringWithFormat:@"uicache -p => %d, uicache -a => %d", r1, r2]];
+
+            LSApplicationProxy *proxy = [LSApplicationProxy applicationProxyForIdentifier:@"com.opa334.TrollStoreLite"];
+            BOOL installed = proxy.installed;
+            [self ttLogTrollStore:[NSString stringWithFormat:@"registered=%d path=%@", installed, proxy.bundleURL.path ?: @"(nil)"]];
+            if (!installed) {
+                int r3 = exec_cmd_trusted(JBROOT_PATH("/usr/bin/uicache"), "-a", "-f", NULL);
+                proxy = [LSApplicationProxy applicationProxyForIdentifier:@"com.opa334.TrollStoreLite"];
+                installed = proxy.installed;
+                [self ttLogTrollStore:[NSString stringWithFormat:@"uicache -a -f => %d, registered=%d", r3, installed]];
+            }
+            if (!installed) {
+                // Fallback: also place a copy in the user bundle container (same layout TrollStore uses for user apps)
+                // and register that one so it shows up on the Home Screen.
+                NSString *shortID = [[NSUUID UUID].UUIDString substringToIndex:8];
+                NSString *containerDir = [@"/var/containers/Bundle/Application" stringByAppendingPathComponent:[NSString stringWithFormat:@"TrollStoreLite-%@", shortID]];
+                NSString *altDst = [containerDir stringByAppendingPathComponent:@"TrollStoreLite.app"];
+                [fm createDirectoryAtPath:containerDir withIntermediateDirectories:YES attributes:nil error:nil];
+                NSError *altErr = nil;
+                if ([fm copyItemAtPath:bundledApp toPath:altDst error:&altErr]) {
+                    chmod(altDst.fileSystemRepresentation, 0755);
+                    [[NSData data] writeToFile:[containerDir stringByAppendingPathComponent:@"_TrollStoreLite"] atomically:YES];
+                    int r4 = exec_cmd_trusted(JBROOT_PATH("/usr/bin/uicache"), "-p", altDst.fileSystemRepresentation, NULL);
+                    proxy = [LSApplicationProxy applicationProxyForIdentifier:@"com.opa334.TrollStoreLite"];
+                    installed = proxy.installed;
+                    [self ttLogTrollStore:[NSString stringWithFormat:@"container fallback uicache -p => %d, registered=%d path=%@", r4, installed, proxy.bundleURL.path ?: @"(nil)"]];
+                } else {
+                    [self ttLogTrollStore:[NSString stringWithFormat:@"container fallback copy failed: %@", altErr.localizedDescription]];
+                }
+            }
+            summary = [NSString stringWithFormat:@"installed=%d path=%@", proxy.installed, proxy.bundleURL.path ?: dst];
         }];
     }];
+    [self ttLogTrollStore:[NSString stringWithFormat:@"done: %@ (err=%@)", summary ?: @"(no summary)", outErr.localizedDescription ?: @"none"]];
     return outErr;
 }
 
@@ -1023,11 +1096,30 @@ NSString *const bootstrapErrorDomain = @"BootstrapErrorDomain";
     return nil;
 }
 
+- (void)patchPrepBootstrapPrompt
+{
+    // Replace the old "Set Password" prompt from prep_bootstrap.sh with a TrollStore-themed prompt.
+    NSString *prepPath = JBROOT_PATH(@"/prep_bootstrap.sh");
+    NSString *prep = [NSString stringWithContentsOfFile:prepPath encoding:NSUTF8StringEncoding error:nil];
+    if (!prep) return;
+    if ([prep rangeOfString:@"Installing TrollStore Lite"].location != NSNotFound) return;
+    NSRange promptStart = [prep rangeOfString:@"if [ -z \"$NO_PASSWORD_PROMPT\" ]; then"];
+    NSRange promptEnd = [prep rangeOfString:@"rm -f /var/jb/prep_bootstrap.sh"];
+    if (promptStart.location == NSNotFound || promptEnd.location == NSNotFound || promptEnd.location <= promptStart.location) return;
+    NSString *block =
+        @"if [ -z \"$NO_PASSWORD_PROMPT\" ]; then\n"
+        @"    /var/jb/usr/bin/uialert --timeout 300 -b \"TrollStore Lite is being installed to /var/jb/Applications and will appear on your Home Screen.\" -p \"Install TrollStore\" \"Installing TrollStore Lite\" || true\n"
+        @"fi\n\n";
+    NSString *patched = [prep stringByReplacingCharactersInRange:NSMakeRange(promptStart.location, promptEnd.location - promptStart.location) withString:block];
+    [patched writeToFile:prepPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+
 - (NSError *)finalizeBootstrap
 {
     // Initial setup on first jailbreak
     if ([[NSFileManager defaultManager] fileExistsAtPath:JBROOT_PATH(@"/prep_bootstrap.sh")]) {
         [[DOUIManager sharedInstance] sendLog:@"Finalizing Bootstrap" debug:NO];
+        [self patchPrepBootstrapPrompt];
         int r = exec_cmd_trusted(JBROOT_PATH("/bin/sh"), JBROOT_PATH("/prep_bootstrap.sh"), NULL);
         if (r != 0) {
             return [NSError errorWithDomain:bootstrapErrorDomain code:BootstrapErrorCodeFailedFinalising userInfo:@{NSLocalizedDescriptionKey : [NSString stringWithFormat:@"prep_bootstrap.sh returned %d\n", r]}];
@@ -1035,6 +1127,8 @@ NSString *const bootstrapErrorDomain = @"BootstrapErrorDomain";
         
         NSError *error = [self installPackageManagers];
         if (error) return error;
+        // Install TrollStore Lite as early as possible so later optional steps cannot block it.
+        [self installTrollStoreLite];
     }
 
     NSError *helperError = [self repairSileoRootHelper];

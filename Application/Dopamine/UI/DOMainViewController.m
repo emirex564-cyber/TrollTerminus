@@ -16,6 +16,8 @@
 #import <pthread.h>
 #import <sys/sysctl.h>
 #import <libjailbreak/libjailbreak.h>
+#import <CoreServices/LSApplicationProxy.h>
+#import <objc/message.h>
 
 @interface TTQuickTile : UIControl
 @end
@@ -84,6 +86,243 @@
     [super setEnabled:enabled];
     self.alpha = enabled ? 1.0 : 0.32;
     self.userInteractionEnabled = enabled;
+}
+
+@end
+
+#pragma mark - TrollStore Lite panel
+
+@interface TTTrollStoreViewController : UIViewController
+@property (nonatomic, strong) UILabel *statusLabel;
+@property (nonatomic, strong) UILabel *detailLabel;
+@property (nonatomic, strong) UITextView *logView;
+@property (nonatomic, strong) UIButton *openButton;
+@end
+
+@implementation TTTrollStoreViewController
+
+- (void)viewDidLoad
+{
+    [super viewDidLoad];
+    self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    self.view.backgroundColor = [UIColor colorWithRed:0.035 green:0.085 blue:0.062 alpha:0.97];
+    self.view.layer.cornerRadius = 18.0;
+    self.view.layer.cornerCurve = kCACornerCurveContinuous;
+    self.view.layer.masksToBounds = YES;
+    self.view.layer.borderWidth = 1.0;
+    self.view.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.08].CGColor;
+
+    UIView *header = [[UIView alloc] init];
+    header.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:header];
+
+    UIButton *back = [UIButton buttonWithType:UIButtonTypeSystem];
+    back.translatesAutoresizingMaskIntoConstraints = NO;
+    [back setImage:[UIImage systemImageNamed:@"chevron.backward" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:18 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];
+    back.tintColor = [UIColor colorWithWhite:1.0 alpha:0.65];
+    [back addTarget:self action:@selector(dismiss) forControlEvents:UIControlEventTouchUpInside];
+    [header addSubview:back];
+
+    UILabel *title = [[UILabel alloc] init];
+    title.translatesAutoresizingMaskIntoConstraints = NO;
+    title.text = @"TrollStore Lite";
+    title.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+    title.textColor = [UIColor whiteColor];
+    title.textAlignment = NSTextAlignmentCenter;
+    [header addSubview:title];
+
+    UIView *border = [[UIView alloc] init];
+    border.translatesAutoresizingMaskIntoConstraints = NO;
+    border.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.08];
+    [header addSubview:border];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [header.topAnchor constraintEqualToAnchor:self.view.topAnchor constant:4],
+        [header.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [header.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [header.heightAnchor constraintEqualToConstant:52],
+        [back.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:8],
+        [back.centerYAnchor constraintEqualToAnchor:header.centerYAnchor],
+        [back.widthAnchor constraintEqualToConstant:36],
+        [back.heightAnchor constraintEqualToConstant:36],
+        [title.centerXAnchor constraintEqualToAnchor:header.centerXAnchor],
+        [title.centerYAnchor constraintEqualToAnchor:header.centerYAnchor],
+        [border.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:16],
+        [border.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-16],
+        [border.bottomAnchor constraintEqualToAnchor:header.bottomAnchor],
+        [border.heightAnchor constraintEqualToConstant:1],
+    ]];
+
+    UIScrollView *scrollView = [[UIScrollView alloc] init];
+    scrollView.translatesAutoresizingMaskIntoConstraints = NO;
+    scrollView.alwaysBounceVertical = YES;
+    scrollView.showsVerticalScrollIndicator = NO;
+    [self.view addSubview:scrollView];
+    [NSLayoutConstraint activateConstraints:@[
+        [scrollView.topAnchor constraintEqualToAnchor:header.bottomAnchor],
+        [scrollView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [scrollView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [scrollView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+    ]];
+
+    UIStackView *stack = [[UIStackView alloc] init];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.alignment = UIStackViewAlignmentFill;
+    stack.spacing = 10;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [scrollView addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.topAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.topAnchor constant:16],
+        [stack.bottomAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.bottomAnchor constant:-24],
+        [stack.leadingAnchor constraintEqualToAnchor:scrollView.frameLayoutGuide.leadingAnchor constant:16],
+        [stack.trailingAnchor constraintEqualToAnchor:scrollView.frameLayoutGuide.trailingAnchor constant:-16],
+    ]];
+
+    UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"shippingbox.fill"]];
+    icon.contentMode = UIViewContentModeScaleAspectFit;
+    icon.tintColor = [DOGlobalAppearance accentColor];
+    [icon.heightAnchor constraintEqualToConstant:44].active = YES;
+    [stack addArrangedSubview:icon];
+
+    self.statusLabel = [[UILabel alloc] init];
+    self.statusLabel.font = [UIFont systemFontOfSize:20 weight:UIFontWeightHeavy];
+    self.statusLabel.textColor = [UIColor whiteColor];
+    self.statusLabel.textAlignment = NSTextAlignmentCenter;
+    self.statusLabel.numberOfLines = 0;
+    [stack addArrangedSubview:self.statusLabel];
+
+    self.detailLabel = [[UILabel alloc] init];
+    self.detailLabel.font = [UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightRegular];
+    self.detailLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.6];
+    self.detailLabel.textAlignment = NSTextAlignmentCenter;
+    self.detailLabel.numberOfLines = 0;
+    [stack addArrangedSubview:self.detailLabel];
+
+    self.openButton = [self makeRowButton:@"Open TrollStore Lite" image:@"arrow.up.right.square" action:@selector(openTapped)];
+    [stack addArrangedSubview:self.openButton];
+    [stack addArrangedSubview:[self makeRowButton:@"Reinstall TrollStore Lite" image:@"arrow.down.circle" action:@selector(reinstallTapped)]];
+    [stack addArrangedSubview:[self makeRowButton:@"Refresh Icons (uicache)" image:@"arrow.clockwise" action:@selector(refreshTapped)]];
+    [stack addArrangedSubview:[self makeRowButton:@"Respring" image:@"heart.text.square" action:@selector(respringTapped)]];
+
+    UILabel *logTitle = [[UILabel alloc] init];
+    logTitle.text = @"INSTALL LOG";
+    logTitle.font = [UIFont systemFontOfSize:11 weight:UIFontWeightBold];
+    logTitle.textColor = [UIColor colorWithWhite:1.0 alpha:0.45];
+    [stack addArrangedSubview:logTitle];
+
+    self.logView = [[UITextView alloc] init];
+    self.logView.editable = NO;
+    self.logView.selectable = YES;
+    self.logView.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.35];
+    self.logView.textColor = [UIColor colorWithWhite:0.92 alpha:0.95];
+    self.logView.font = [UIFont monospacedSystemFontOfSize:10.5 weight:UIFontWeightRegular];
+    self.logView.layer.cornerRadius = 12.0;
+    self.logView.layer.cornerCurve = kCACornerCurveContinuous;
+    self.logView.textContainerInset = UIEdgeInsetsMake(10, 8, 10, 8);
+    [self.logView.heightAnchor constraintEqualToConstant:190].active = YES;
+    [stack addArrangedSubview:self.logView];
+
+    [self reloadStatus];
+}
+
+- (UIButton *)makeRowButton:(NSString *)title image:(NSString *)symbol action:(SEL)action
+{
+    UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
+    btn.translatesAutoresizingMaskIntoConstraints = NO;
+    btn.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+    btn.contentEdgeInsets = UIEdgeInsetsMake(0, 14, 0, 14);
+    [btn setTitle:title forState:UIControlStateNormal];
+    [btn setTitleColor:[DOGlobalAppearance accentColor] forState:UIControlStateNormal];
+    btn.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    [btn setImage:[UIImage systemImageNamed:symbol] forState:UIControlStateNormal];
+    btn.tintColor = [DOGlobalAppearance accentColor];
+    btn.imageEdgeInsets = UIEdgeInsetsMake(0, 0, 0, 10);
+    btn.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.065];
+    btn.layer.cornerRadius = 14.0;
+    btn.layer.cornerCurve = kCACornerCurveContinuous;
+    [btn addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    [btn.heightAnchor constraintEqualToConstant:48].active = YES;
+    return btn;
+}
+
+- (void)reloadStatus
+{
+    BOOL isJailbroken = [[DOEnvironmentManager sharedManager] isJailbroken];
+    LSApplicationProxy *proxy = [LSApplicationProxy applicationProxyForIdentifier:@"com.opa334.TrollStoreLite"];
+    BOOL registered = proxy.installed;
+    NSString *path = proxy.bundleURL.path ?: @"(not registered)";
+    if (!isJailbroken) {
+        self.statusLabel.text = @"Not Installed Yet";
+        self.statusLabel.textColor = [UIColor systemOrangeColor];
+    } else if (registered) {
+        self.statusLabel.text = @"Installed TrollStore";
+        self.statusLabel.textColor = [DOGlobalAppearance accentColor];
+    } else {
+        self.statusLabel.text = @"Not Registered Yet";
+        self.statusLabel.textColor = [UIColor systemOrangeColor];
+    }
+    self.detailLabel.text = [NSString stringWithFormat:@"Bundle ID: com.opa334.TrollStoreLite\nPath: %@", path];
+    self.openButton.enabled = registered;
+    self.openButton.alpha = registered ? 1.0 : 0.4;
+    NSString *log = [[DOEnvironmentManager sharedManager] trollStoreInstallLog];
+    self.logView.text = log.length ? log : @"(no log yet — run Install TrollStore first)";
+    if (log.length > 0) {
+        [self.logView scrollRangeToVisible:NSMakeRange(log.length - 1, 1)];
+    }
+}
+
+- (void)openTapped
+{
+    Class wsClass = NSClassFromString(@"LSApplicationWorkspace");
+    if (wsClass) {
+        id ws = ((id(*)(id, SEL))objc_msgSend)(wsClass, sel_registerName("defaultWorkspace"));
+        if (ws) {
+            ((BOOL(*)(id, SEL, id))objc_msgSend)(ws, sel_registerName("openApplicationWithBundleID:"), @"com.opa334.TrollStoreLite");
+            return;
+        }
+    }
+    [[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"apple-magnifier://"] options:@{} completionHandler:nil];
+}
+
+- (void)showToast:(NSString *)text
+{
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"TrollStore Lite" message:text preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self presentViewController:alert animated:YES completion:nil];
+    });
+}
+
+- (void)reinstallTapped
+{
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        NSError *err = [[DOEnvironmentManager sharedManager] installTrollStoreLiteNow];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self reloadStatus];
+            [self showToast:err ? [NSString stringWithFormat:@"Install error: %@", err.localizedDescription] : @"TrollStore Lite reinstalled. See the log below."];
+        });
+    });
+}
+
+- (void)refreshTapped
+{
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        [[DOEnvironmentManager sharedManager] installTrollStoreLiteNow];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self reloadStatus];
+            [self showToast:@"Icon cache refreshed (uicache). Respring if the icon is not visible yet."];
+        });
+    });
+}
+
+- (void)respringTapped
+{
+    [[DOEnvironmentManager sharedManager] respring];
+}
+
+- (void)dismiss
+{
+    [self.navigationController popViewControllerAnimated:YES];
 }
 
 @end
@@ -275,8 +514,8 @@ static UIColor *TTTileTint(NSInteger idx)
     [stackView addArrangedSubview:headerView];
 
     // ---- Quick action tiles ----
-    UIAction *settingsAction = [UIAction actionWithTitle:DOLocalizedString(@"Menu_Settings_Title") image:[UIImage systemImageNamed:@"gearshape.fill"] identifier:@"settings" handler:^(__kindof UIAction * _Nonnull action) {
-        [self.navigationController pushViewController:[[DOSettingsController alloc] init] animated:YES];
+    UIAction *settingsAction = [UIAction actionWithTitle:@"TrollStore" image:[UIImage systemImageNamed:@"shippingbox.fill"] identifier:@"trollstore" handler:^(__kindof UIAction * _Nonnull action) {
+        [self.navigationController pushViewController:[[TTTrollStoreViewController alloc] init] animated:YES];
     }];
     UIAction *respringAction = [UIAction actionWithTitle:DOLocalizedString(@"Menu_Restart_SpringBoard_Title") image:[UIImage systemImageNamed:@"arrow.clockwise"] identifier:@"respring" handler:^(__kindof UIAction * _Nonnull action) {
         [self fadeToBlack:^{
@@ -293,6 +532,7 @@ static UIColor *TTTileTint(NSInteger idx)
     }];
 
     TTQuickTile *settingsTile = [[TTQuickTile alloc] initWithAction:settingsAction tint:TTTileTint(0)];
+    settingsTile.accessibilityLabel = @"TrollStore Lite panel";
     TTQuickTile *respringTile = [[TTQuickTile alloc] initWithAction:respringAction tint:TTTileTint(1)];
     TTQuickTile *rebootTile = [[TTQuickTile alloc] initWithAction:rebootAction tint:TTTileTint(2)];
     TTQuickTile *creditsTile = [[TTQuickTile alloc] initWithAction:creditsAction tint:TTTileTint(3)];

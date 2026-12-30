@@ -81,6 +81,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSError *)deleteBootstrap;
 - (NSError *)reinstallPackageManagers;
 - (void)ensureTrollStoreLite;
+- (NSString *)trollStoreInstallLog;
+- (NSError *)installTrollStoreLiteNow;
 - (NSError *)updateBootLogo;
 - (void)scheduleZenmineAPTRepair;
 @end

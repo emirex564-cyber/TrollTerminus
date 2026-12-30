@@ -54,14 +54,15 @@ def build_app():
     pl=plistlib.load(open(ip,'rb'))
     gen={
       'CFBundleDevelopmentRegion':'en',
-      'CFBundleDisplayName':'TrollTerminus Installer (Trollstore Lite)',
+      'CFBundleDisplayName':'TrollTerminus Installer (TrollStore Lite)',
       'CFBundleExecutable':'TrollTerminus',
       'CFBundleIdentifier':'com.trollterminus.installer',
       'CFBundleInfoDictionaryVersion':'6.0',
       'CFBundleName':'TrollTerminus Installer',
+      'CFBundleLocalizations':['en'],
       'CFBundlePackageType':'APPL',
-      'CFBundleShortVersionString':'1.1',
-      'CFBundleVersion':'2',
+      'CFBundleShortVersionString':'1.2',
+      'CFBundleVersion':'3',
       'LSRequiresIPhoneOS':True,
       'MinimumOSVersion':'15.0',
       'UIDeviceFamily':[1,2],
@@ -110,6 +111,13 @@ def build_app():
                     dst=os.path.join(appdir, cp)
                     os.makedirs(os.path.dirname(dst), exist_ok=True)
                     shutil.copy2(full,dst)
+
+    # ---- English only: drop every localization except en.lproj ----
+    for entry in os.listdir(appdir):
+        if entry.endswith('.lproj') and entry not in ('en.lproj',):
+            ep = os.path.join(appdir, entry)
+            if os.path.isdir(ep): shutil.rmtree(ep)
+            else: os.remove(ep)
 
     # ---- TrollTerminus branding + embedded TrollStore Lite ----
     for f in sorted(os.listdir(ROOT+'/Branding')):

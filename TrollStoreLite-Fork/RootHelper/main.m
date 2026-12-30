@@ -1547,6 +1547,12 @@ int MAIN_NAME(int argc, char *argv[], char *envp[])
 		NSLog(@"trollstorehelper invoked with arguments: %@", args);
 
 		int ret = 0;
+		// "user" may be passed as a leading modifier (Install as User)
+		BOOL userPrefix = [args.firstObject isEqualToString:@"user"];
+		if(userPrefix)
+		{
+			[args removeObjectAtIndex:0];
+		}
 		NSString* cmd = args.firstObject;
 		if([cmd isEqualToString:@"install"])
 		{
@@ -1555,7 +1561,7 @@ int MAIN_NAME(int argc, char *argv[], char *envp[])
 			BOOL useInstalldMethod = [args containsObject:@"installd"];
 			BOOL force = [args containsObject:@"force"];
 			BOOL skipUICache = [args containsObject:@"skip-uicache"];
-			gTSForceUserRegistration = [args containsObject:@"user"];
+			gTSForceUserRegistration = userPrefix || [args containsObject:@"user"];
 			NSString* ipaPath = args.lastObject;
 			ret = installIpa(ipaPath, force, useInstalldMethod, skipUICache);
 		}

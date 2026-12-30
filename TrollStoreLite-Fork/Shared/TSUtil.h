@@ -6,7 +6,7 @@
 #define TS_MARKER @"_TrollStore"
 #define TS_LITE_MARKER @"_TrollStoreLite"
 #define TS_NAME @"TrollStore"
-#define TS_LITE_NAME @"Trollstore Lite"
+#define TS_LITE_NAME @"TrollStore Lite"
 
 #ifdef TROLLSTORE_LITE
 #define TS_ACTIVE_MARKER TS_LITE_MARKER

@@ -632,6 +632,17 @@ static NSString *TTReadLogTail(NSString *path, NSUInteger maxLen)
             mach_port_deallocate(mach_task_self(), serverPort);
             return nil;
         }
+        // Timeout: the hook may still be active even though the handshake was missed.
+        // Probe the jbserver (it lives inside launchd once the hook is loaded) before failing.
+        char *probeVersion = NULL;
+        if (jbclient_dopamine_is_jailbroken(&probeVersion)) {
+            if (probeVersion) free(probeVersion);
+            printf("[TrollTerminus] launchdhook handshake timed out but jbserver is responding; continuing\n");
+            [[DOUIManager sharedInstance] sendLog:@"Launchd Hook active (handshake timeout tolerated)" debug:YES];
+            mach_port_deallocate(mach_task_self(), serverPort);
+            return nil;
+        }
+        if (probeVersion) free(probeVersion);
         lastError = [self tt_injectionError:@"launchdhook did not report back within 20 seconds" log:lastLog];
     }
 
@@ -721,6 +732,7 @@ static NSString *TTReadLogTail(NSString *path, NSUInteger maxLen)
     
     NSMutableSet *duplicateApps = dopamineInstalledAppIds.mutableCopy;
     [duplicateApps intersectSet:userInstalledAppIds];
+    [duplicateApps removeObject:@"com.opa334.TrollStoreLite"];
     if (duplicateApps.count) {
         NSMutableString *duplicateAppsString = [NSMutableString new];
         [duplicateAppsString appendString:@"["];
@@ -735,6 +747,7 @@ static NSString *TTReadLogTail(NSString *path, NSUInteger maxLen)
     }
     
     for (NSString *dopamineAppId in dopamineInstalledAppIds) {
+        if ([dopamineAppId isEqualToString:@"com.opa334.TrollStoreLite"]) continue;
         LSApplicationProxy *appProxy = [LSApplicationProxy applicationProxyForIdentifier:dopamineAppId];
         if (appProxy.installed) {
             NSString *appProxyPath = [[appProxy.bundleURL.path stringByResolvingSymlinksInPath] stringByStandardizingPath];
