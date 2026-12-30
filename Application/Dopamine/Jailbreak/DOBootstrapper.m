@@ -35,6 +35,141 @@
 #define LAUNCHCTL_BUNDLED_VERSION @"1:1.2.0"
 #define PL27_SETTINGS_BUNDLED_VERSION @"1.0.0"
 
+// ---- iOS 27 CS_ADHOC fix (port of Dopamine-iPhone11 libjailbreak/src/csadhoc.c) ----
+// On SPTM/TXM devices a main executable trusted through a trust cache must have
+// a team identifier or CS_ADHOC in its CodeDirectory flags, otherwise AMFI
+// refuses to start it. ldid writes flags = 0 for a plain ad-hoc signature, so
+// set the 4-byte flags word of each CodeDirectory before the app is launched.
+#define TT_CS_FAT_MAGIC_BE      0xcafebabeU
+#define TT_CS_FAT_MAGIC_64_BE   0xcafebabfU
+#define TT_CS_MH_MAGIC_64_LE    0xfeedfacfU
+#define TT_CS_MH_EXECUTE        2U
+#define TT_CS_LC_CODE_SIGNATURE 0x1dU
+#define TT_CS_SUPERBLOB         0xfade0cc0U
+#define TT_CS_CODEDIR           0xfade0c02U
+#define TT_CS_CSSLOT_SIGNATURE  0x10000U
+#define TT_CS_ADHOC_FLAG        0x2U
+
+static uint32_t tt_cs_rd_be32(const uint8_t *p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]; }
+static uint32_t tt_cs_rd_le32(const uint8_t *p) { return ((uint32_t)p[3] << 24) | ((uint32_t)p[2] << 16) | ((uint32_t)p[1] << 8) | p[0]; }
+
+static int tt_cs_read_exact(int fd, void *buf, size_t size, uint64_t offset)
+{
+    size_t got = 0;
+    while (got < size) {
+        ssize_t n = pread(fd, (uint8_t *)buf + got, size - got, (off_t)(offset + got));
+        if (n <= 0) return -1;
+        got += (size_t)n;
+    }
+    return 0;
+}
+
+static int tt_cs_fix_slice(int fd, uint64_t sliceOff, uint64_t sliceSize)
+{
+    uint8_t header[32];
+    if (sliceSize < sizeof(header) || tt_cs_read_exact(fd, header, sizeof(header), sliceOff) != 0) return -1;
+    if (tt_cs_rd_le32(header) != TT_CS_MH_MAGIC_64_LE) return 0;
+    if (tt_cs_rd_le32(header + 12) != TT_CS_MH_EXECUTE) return 0;
+
+    uint32_t ncmds = tt_cs_rd_le32(header + 16), sizeofcmds = tt_cs_rd_le32(header + 20);
+    if (sizeofcmds > (1U << 20) || (uint64_t)sizeofcmds + sizeof(header) > sliceSize) return -1;
+    uint8_t *cmds = malloc(sizeofcmds ? sizeofcmds : 1);
+    if (!cmds) return -1;
+    uint32_t sigOff = 0, sigSize = 0;
+    int result = 0;
+    if (tt_cs_read_exact(fd, cmds, sizeofcmds, sliceOff + sizeof(header)) != 0) result = -1;
+    for (uint32_t i = 0, used = 0; result == 0 && i < ncmds; i++) {
+        if (used + 8 > sizeofcmds) { result = -1; break; }
+        uint32_t cmd = tt_cs_rd_le32(cmds + used), cmdsize = tt_cs_rd_le32(cmds + used + 4);
+        if (cmdsize < 8 || cmdsize > sizeofcmds - used) { result = -1; break; }
+        if (cmd == TT_CS_LC_CODE_SIGNATURE && cmdsize >= 16) {
+            sigOff = tt_cs_rd_le32(cmds + used + 8);
+            sigSize = tt_cs_rd_le32(cmds + used + 12);
+        }
+        used += cmdsize;
+    }
+    free(cmds);
+    if (result != 0 || !sigOff) return result;
+    if (sigOff > sliceSize || sigSize > sliceSize - sigOff || sigSize < 12 || sigSize > (64U << 20)) return -1;
+
+    uint8_t *sb = malloc(sigSize);
+    if (!sb) return -1;
+    if (tt_cs_read_exact(fd, sb, sigSize, sliceOff + sigOff) != 0) { free(sb); return -1; }
+
+    uint32_t sbLen = 0, count = 0;
+    if (tt_cs_rd_be32(sb) != TT_CS_SUPERBLOB) goto done;
+    sbLen = tt_cs_rd_be32(sb + 4);
+    count = tt_cs_rd_be32(sb + 8);
+    if (sbLen > sigSize || (uint64_t)count * 8 + 12 > sbLen) { result = -1; goto done; }
+
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t type = tt_cs_rd_be32(sb + 12 + i * 8), off = tt_cs_rd_be32(sb + 16 + i * 8);
+        if (type == TT_CS_CSSLOT_SIGNATURE) {
+            if (off > sbLen || sbLen - off < 8) { result = -1; goto done; }
+            if (tt_cs_rd_be32(sb + off + 4) > 8) goto done; // real CMS signature: leave alone
+        }
+        else if (type == 0 || (type >= 0x1000 && type <= 0x1004)) {
+            if (off > sbLen || sbLen - off < 52) { result = -1; goto done; }
+            if (tt_cs_rd_be32(sb + off) != TT_CS_CODEDIR) continue;
+            if (tt_cs_rd_be32(sb + off + 8) >= 0x20200 && tt_cs_rd_be32(sb + off + 48) != 0) goto done; // team id
+        }
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t type = tt_cs_rd_be32(sb + 12 + i * 8), off = tt_cs_rd_be32(sb + 16 + i * 8);
+        if (type != 0 && (type < 0x1000 || type > 0x1004)) continue;
+        if (tt_cs_rd_be32(sb + off) != TT_CS_CODEDIR) continue;
+        uint32_t flags = tt_cs_rd_be32(sb + off + 12);
+        if (flags & TT_CS_ADHOC_FLAG) continue;
+        flags |= TT_CS_ADHOC_FLAG;
+        uint8_t word[4] = { (uint8_t)(flags >> 24), (uint8_t)(flags >> 16), (uint8_t)(flags >> 8), (uint8_t)flags };
+        if (pwrite(fd, word, sizeof(word), (off_t)(sliceOff + sigOff + off + 12)) != (ssize_t)sizeof(word)) { result = -1; goto done; }
+        result = 1;
+    }
+
+done:
+    free(sb);
+    return result;
+}
+
+// Returns 1 if the file was changed, 0 if nothing had to change, -1 on error.
+static int tt_csadhoc_fix_file(const char *path)
+{
+    for (int pass = 0; pass < 2; pass++) {
+        int fd = open(path, pass == 0 ? O_RDONLY : O_RDWR);
+        if (fd < 0) return -1;
+        struct stat st;
+        if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 32) { close(fd); return pass == 0 ? 0 : -1; }
+        int result = 0;
+        uint8_t magic[8];
+        if (tt_cs_read_exact(fd, magic, sizeof(magic), 0) != 0) { close(fd); return -1; }
+        uint32_t m = tt_cs_rd_be32(magic);
+        if (m == TT_CS_FAT_MAGIC_BE || m == TT_CS_FAT_MAGIC_64_BE) {
+            uint32_t narch = tt_cs_rd_be32(magic + 4);
+            size_t entry = (m == TT_CS_FAT_MAGIC_BE) ? 20 : 32;
+            if (narch > 16) { close(fd); return -1; }
+            for (uint32_t i = 0; result >= 0 && i < narch; i++) {
+                uint8_t e[32];
+                if (tt_cs_read_exact(fd, e, entry, 8 + (uint64_t)i * entry) != 0) { result = -1; break; }
+                uint64_t off, len;
+                if (m == TT_CS_FAT_MAGIC_BE) { off = tt_cs_rd_be32(e + 8); len = tt_cs_rd_be32(e + 12); }
+                else { off = ((uint64_t)tt_cs_rd_be32(e + 8) << 32) | tt_cs_rd_be32(e + 12); len = ((uint64_t)tt_cs_rd_be32(e + 16) << 32) | tt_cs_rd_be32(e + 20); }
+                if (off > (uint64_t)st.st_size || len > (uint64_t)st.st_size - off) { result = -1; break; }
+                int r = tt_cs_fix_slice(fd, off, len);
+                if (r < 0) result = -1; else if (r > 0) result = 1;
+            }
+        }
+        else {
+            result = tt_cs_fix_slice(fd, 0, (uint64_t)st.st_size);
+        }
+        if (pass == 1 && result == 1) fsync(fd);
+        close(fd);
+        if (pass == 0 && result == 0) return 0;
+        if (pass == 1) return result;
+        if (result < 0) return -1;
+    }
+    return -1;
+}
+
 static NSDictionary *zenmineBundledPackages(void)
 {
     static NSDictionary *bundledPackages = nil;
@@ -867,6 +1002,13 @@ static BOOL gTTLsdRestartedForRegistration = NO;
             chown(dst.fileSystemRepresentation, 0, 0);
             chmod(dst.fileSystemRepresentation, 0755);
 
+            // 3.5) iOS 27: mark the app binary and root helper CS_ADHOC so SPTM allows exec
+            NSString *appBin = [dst stringByAppendingPathComponent:@"TrollStoreLite"];
+            NSString *helperBin = [dst stringByAppendingPathComponent:@"trollstorehelper"];
+            int adApp = tt_csadhoc_fix_file(appBin.fileSystemRepresentation);
+            int adHelper = tt_csadhoc_fix_file(helperBin.fileSystemRepresentation);
+            [self ttLogTrollStore:[NSString stringWithFormat:@"CS_ADHOC patch => app=%d helper=%d", adApp, adHelper]];
+
             // 4) Register with LaunchServices: uicache -p + -a (same as Sileo postinst), then TrollStore's own refresh
             int r1 = exec_cmd_trusted(JBROOT_PATH("/usr/bin/uicache"), "-p", dst.fileSystemRepresentation, NULL);
             int r2 = [self ttUICacheAllWithRetries];
@@ -912,6 +1054,33 @@ static BOOL gTTLsdRestartedForRegistration = NO;
     BOOL visible = [self ttUICacheReportsRegistered];
     [self ttLogTrollStore:[NSString stringWithFormat:@"uicache -i => %@", visible ? @"registered" : @"not registered"]];
     [self ttLogTrollStore:[NSString stringWithFormat:@"done: %@ (err=%@)", summary ?: @"(no summary)", outErr.localizedDescription ?: @"none"]];
+    return outErr;
+}
+
+- (NSError *)removeTrollStoreLite
+{
+    __block NSError *outErr = nil;
+    [[DOEnvironmentManager sharedManager] runAsRoot:^{
+        [[DOEnvironmentManager sharedManager] runUnsandboxed:^{
+            NSFileManager *fm = [NSFileManager defaultManager];
+            NSString *dst = [JBROOT_PATH(@"/Applications") stringByAppendingPathComponent:@"TrollStoreLite.app"];
+            if ([fm fileExistsAtPath:dst]) {
+                NSError *rmErr = nil;
+                if (![fm removeItemAtPath:dst error:&rmErr]) outErr = rmErr;
+            }
+            // also remove any user-bundle fallback copies from older installs
+            NSString *bundleRoot = @"/var/containers/Bundle/Application";
+            for (NSString *entry in [fm contentsOfDirectoryAtPath:bundleRoot error:nil]) {
+                if ([entry hasPrefix:@"TrollStoreLite-"]) {
+                    [fm removeItemAtPath:[bundleRoot stringByAppendingPathComponent:entry] error:nil];
+                }
+            }
+            [self ttRestartLsdForRegistration];
+            int r = [self ttUICacheAllWithRetries];
+            [self ttLogTrollStore:[NSString stringWithFormat:@"remove: uicache -a => %d", r]];
+        }];
+    }];
+    [self ttLogTrollStore:[NSString stringWithFormat:@"remove TrollStore Lite => %@", outErr ? outErr.localizedDescription : @"done"]];
     return outErr;
 }
 
@@ -1194,13 +1363,13 @@ static BOOL gTTLsdRestartedForRegistration = NO;
     NSString *prepPath = JBROOT_PATH(@"/prep_bootstrap.sh");
     NSString *prep = [NSString stringWithContentsOfFile:prepPath encoding:NSUTF8StringEncoding error:nil];
     if (!prep) return;
-    if ([prep rangeOfString:@"Installing TrollStore Lite"].location != NSNotFound) return;
+    if ([prep rangeOfString:@"TrollStore Lite is being installed and will appear on your Home Screen."].location != NSNotFound) return;
     NSRange promptStart = [prep rangeOfString:@"if [ -z \"$NO_PASSWORD_PROMPT\" ]; then"];
     NSRange promptEnd = [prep rangeOfString:@"rm -f /var/jb/prep_bootstrap.sh"];
     if (promptStart.location == NSNotFound || promptEnd.location == NSNotFound || promptEnd.location <= promptStart.location) return;
     NSString *block =
         @"if [ -z \"$NO_PASSWORD_PROMPT\" ]; then\n"
-        @"    /var/jb/usr/bin/uialert --timeout 300 -b \"TrollStore Lite is being installed to /var/jb/Applications and will appear on your Home Screen.\" -p \"Install TrollStore\" \"Installing TrollStore Lite\" || true\n"
+        @"    /var/jb/usr/bin/uialert --timeout 300 -b \"TrollStore Lite is being installed and will appear on your Home Screen.\" -p \"Install TrollStore\" \"Installing TrollStore Lite\" || true\n"
         @"fi\n\n";
     NSString *patched = [prep stringByReplacingCharactersInRange:NSMakeRange(promptStart.location, promptEnd.location - promptStart.location) withString:block];
     [patched writeToFile:prepPath atomically:YES encoding:NSUTF8StringEncoding error:nil];

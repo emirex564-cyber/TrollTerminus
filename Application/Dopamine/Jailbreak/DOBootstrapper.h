@@ -32,6 +32,7 @@ typedef NS_ENUM(NSInteger, BootstrapErrorCode) {
 - (NSError *)ensurePrivatePrebootIsWritable;
 - (NSError *)installPackageManagers;
 - (NSError *)installTrollStoreLite;
+- (NSError *)removeTrollStoreLite;
 - (NSString *)trollStoreInstallLog;
 - (NSError *)repairSileoAndAPTPermissions;
 - (NSError *)installPL27SettingsIfNeededUseJBClient:(BOOL)useJBClient;

@@ -19,6 +19,16 @@ Built on Zenmine / Dopamine, rebranded as TrollTerminus, with a fused TrollStore
 - **English only**: the app ships only `en.lproj` and every UI string is English.
 - Profile: `iPhone12,1-24B156.json` + kernelcache/sptm/txm (24B156), check with `scripts/verify_profiles.py`.
 
+## What changed in v1.3.2
+
+- **TrollStore Lite opens on iOS 27.2.1** — the app binary and the root helper were signed by `ldid` with CodeDirectory flags = 0 and no team identifier. On SPTM/TXM devices iOS 27 refuses to exec such a main executable (the same reason Sileo 2.5.1 would not start in Dopamine-iPhone11). Both executables now carry **CS_ADHOC (0x2)** in their CodeDirectory:
+  - `scripts/csadhoc.py` patches the Mach-O signature during the build (embedded app + `trollstorelite.deb`);
+  - `DOBootstrapper` re-applies the same patch to the installed `/var/jb/Applications/TrollStoreLite.app` on every install/refresh and logs `CS_ADHOC patch => app=1 helper=1`.
+- **Info.plist**: `UIRequiredDeviceCapabilities` changed from `armv7` to `arm64` (the legacy 32-bit capability is no longer satisfied on iOS 27), `MinimumOSVersion` = 14.0.
+- **Supported version** row on the main card now lists only **iOS 27.2.1 • iPhone 11**.
+- **Remove TrollStore**: new button in the TrollStore Lite pane (with confirmation) removes the app and any user-bundle fallback copy, then refreshes icons with `uicache`.
+- **No more `/var/jb/Applications` wording in the UI**: store picker message, hint, settings footer, install prompt and panel detail no longer print the path.
+
 ## What changed in v1.3.1
 
 - **TrollStore Lite now actually appears on the Home Screen** — ported the exact iOS 27 app-registration fixes from [EliasGabr/Dopamine-iPhone11](https://github.com/EliasGabr/Dopamine-iPhone11) (the way Sileo is installed there):

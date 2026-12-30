@@ -792,7 +792,7 @@ typedef NS_ENUM(NSInteger, TTRowStyle) {
         [self addCard:rows];
     }
 
-    [self addFooter:[NSString stringWithFormat:@"TrollTerminus %@ • TrollStore Lite\n/var/jb/Applications", [envManager appVersionDisplayString] ?: @"1.0"]];
+    [self addFooter:[NSString stringWithFormat:@"TrollTerminus %@ • TrollStore Lite", [envManager appVersionDisplayString] ?: @"1.0"]];
 }
 
 #pragma mark - Actions

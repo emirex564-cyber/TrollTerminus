@@ -498,24 +498,8 @@ static void ZMAPTLogFileInfo(NSString *path, NSMutableString *log)
 
 - (NSString *)versionSupportString
 {
-    cpu_subtype_t cpuFamily = 0;
-    size_t cpuFamilySize = sizeof(cpuFamily);
-    sysctlbyname("hw.cpufamily", &cpuFamily, &cpuFamilySize, NULL, 0);
-    
-    if ([self isArm64e]) {
-        if (cpuFamily == CPUFAMILY_ARM_VORTEX_TEMPEST || cpuFamily == CPUFAMILY_ARM_LIGHTNING_THUNDER) {
-            return @"iOS 15.0 - 18.7.1, 26.0 - 26.0.1, 27.0 - 27.2.1 (A12/A13, PPL)";
-        }
-        else if (![self isSPTM]) {
-            return @"iOS 15.0 - 17.3.1 (PPL)";
-        }
-        else {
-            return @"iOS 17.0 - 17.3.1 (SPTM)";
-        }
-    }
-    else {
-        return @"iOS 15.0 - 18.7.1 (arm64)";
-    }
+    // Supported target of this build: iPhone 11 (iPhone12,1) on iOS 27.2.1 only.
+    return @"iOS 27.2.1 • iPhone 11";
 }
 
 - (BOOL)isInstalledThroughTrollStore
@@ -1374,6 +1358,14 @@ static BOOL DOProfileU64(NSDictionary *dict, NSString *key, uint64_t *out)
         return [NSError errorWithDomain:@"TrollTerminus" code:1 userInfo:@{NSLocalizedDescriptionKey : @"Not jailbroken yet"}];
     }
     return [_bootstrapper installTrollStoreLite];
+}
+
+- (NSError *)removeTrollStoreLiteNow
+{
+    if (![self isJailbroken] || !_bootstrapper) {
+        return [NSError errorWithDomain:@"TrollTerminus" code:1 userInfo:@{NSLocalizedDescriptionKey : @"Not jailbroken yet"}];
+    }
+    return [_bootstrapper removeTrollStoreLite];
 }
 
 - (void)ensureTrollStoreLite

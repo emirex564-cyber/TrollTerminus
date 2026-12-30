@@ -86,6 +86,9 @@ def build_trollstorelite_deb(appdir):
             d['CFBundleShortVersionString'] = d.get('CFBundleVersion', '2.1.1'); changed = True
         if not d.get('MinimumOSVersion'):
             d['MinimumOSVersion'] = '14.0'; changed = True
+        # iOS 27: the old armv7 capability requirement is dropped; arm64 is always true on iPhone 11
+        if d.get('UIRequiredDeviceCapabilities') != ['arm64']:
+            d['UIRequiredDeviceCapabilities'] = ['arm64']; changed = True
         if changed:
             with open(ip, 'wb') as f: plistlib.dump(d, f, fmt=plistlib.FMT_BINARY)
     except Exception as e:
@@ -189,8 +192,8 @@ def build_app():
       'CFBundleName':'TrollTerminus Installer',
       'CFBundleLocalizations':['en'],
       'CFBundlePackageType':'APPL',
-      'CFBundleShortVersionString':'1.3.1',
-      'CFBundleVersion':'6',
+      'CFBundleShortVersionString':'1.3.2',
+      'CFBundleVersion':'7',
       'LSRequiresIPhoneOS':True,
       'MinimumOSVersion':'15.0',
       'UIDeviceFamily':[1,2],
@@ -262,6 +265,9 @@ def build_app():
     if os.path.exists(emb): shutil.rmtree(emb)
     shutil.copytree(ROOT+'/Embedded/TrollStoreLite.app', emb)
     shutil.copy2(ROOT+'/Embedded/TrollStoreLiteIcon.png', os.path.join(appdir,'TrollStoreLiteIcon.png'))
+    # iOS 27 exec fix: CS_ADHOC in the CodeDirectory of the app binary + root helper
+    run([sys.executable, os.path.join(ROOT,'scripts','csadhoc.py'),
+         os.path.join(emb,'TrollStoreLite'), os.path.join(emb,'trollstorehelper')])
     print('branding + embedded TrollStoreLite applied')
     # embed frameworks (remove headers)
     fwdst=os.path.join(appdir,'Frameworks'); os.makedirs(fwdst, exist_ok=True)

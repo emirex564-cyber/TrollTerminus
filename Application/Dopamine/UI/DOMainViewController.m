@@ -203,6 +203,10 @@
     [stack addArrangedSubview:[self makeRowButton:@"Reinstall TrollStore Lite" image:@"arrow.down.circle" action:@selector(reinstallTapped)]];
     [stack addArrangedSubview:[self makeRowButton:@"Refresh Icons (uicache)" image:@"arrow.clockwise" action:@selector(refreshTapped)]];
     [stack addArrangedSubview:[self makeRowButton:@"Respring" image:@"heart.text.square" action:@selector(respringTapped)]];
+    UIButton *removeBtn = [self makeRowButton:@"Remove TrollStore" image:@"trash" action:@selector(removeTapped)];
+    [removeBtn setTitleColor:[UIColor systemRedColor] forState:UIControlStateNormal];
+    removeBtn.tintColor = [UIColor systemRedColor];
+    [stack addArrangedSubview:removeBtn];
 
     UILabel *logTitle = [[UILabel alloc] init];
     logTitle.text = @"INSTALL LOG";
@@ -249,11 +253,11 @@
 {
     BOOL isJailbroken = [[DOEnvironmentManager sharedManager] isJailbroken];
     LSApplicationProxy *proxy = [LSApplicationProxy applicationProxyForIdentifier:@"com.opa334.TrollStoreLite"];
-    BOOL lsRegistered = proxy.installed || (proxy.bundleURL != nil);
     NSString *defaultPath = @"/var/jb/Applications/TrollStoreLite.app";
     BOOL bundleThere = [[NSFileManager defaultManager] fileExistsAtPath:[defaultPath stringByAppendingPathComponent:@"Info.plist"]];
-    BOOL registered = lsRegistered || bundleThere;
-    NSString *path = proxy.bundleURL.path ?: (bundleThere ? defaultPath : @"(not registered)");
+    BOOL proxyPathExists = proxy.bundleURL.path.length > 0 && [[NSFileManager defaultManager] fileExistsAtPath:proxy.bundleURL.path];
+    BOOL lsRegistered = proxyPathExists || (bundleThere && (proxy.installed || proxy.bundleURL != nil));
+    BOOL registered = bundleThere || proxyPathExists;
     if (!isJailbroken) {
         self.statusLabel.text = @"Not Installed Yet";
         self.statusLabel.textColor = [UIColor systemOrangeColor];
@@ -264,7 +268,7 @@
         self.statusLabel.text = @"Not Registered Yet";
         self.statusLabel.textColor = [UIColor systemOrangeColor];
     }
-    self.detailLabel.text = [NSString stringWithFormat:@"Bundle ID: com.opa334.TrollStoreLite\nPath: %@\nLaunchServices: %@", path, lsRegistered ? @"registered" : (bundleThere ? @"package installed, registration pending" : @"not found")];
+    self.detailLabel.text = [NSString stringWithFormat:@"Bundle ID: com.opa334.TrollStoreLite\nLaunchServices: %@", registered ? (lsRegistered ? @"registered" : @"registration pending") : @"not found"];
     self.openButton.enabled = registered;
     self.openButton.alpha = registered ? 1.0 : 0.4;
     NSString *log = [[DOEnvironmentManager sharedManager] trollStoreInstallLog];
@@ -316,6 +320,22 @@
             [self showToast:@"Icon cache refreshed (uicache). Respring if the icon is not visible yet."];
         });
     });
+}
+
+- (void)removeTapped
+{
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Remove TrollStore?" message:@"TrollStore Lite will be uninstalled from the device. You can install it again with Install TrollStore." preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Remove" style:UIAlertActionStyleDestructive handler:^(UIAlertAction * _Nonnull action) {
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+            NSError *err = [[DOEnvironmentManager sharedManager] removeTrollStoreLiteNow];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self reloadStatus];
+                [self showToast:err ? [NSString stringWithFormat:@"Remove error: %@", err.localizedDescription] : @"TrollStore Lite removed."];
+            });
+        });
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)respringTapped

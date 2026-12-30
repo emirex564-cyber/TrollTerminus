@@ -21,5 +21,8 @@ cp -a "$APP" "$ROOT/Embedded/TrollStoreLite.app"
 ldid -S"$ROOT/TrollStoreLite-Fork/TrollStoreLite/entitlements.plist" "$ROOT/Embedded/TrollStoreLite.app/TrollStoreLite"
 ldid -S"$HELPER_ENT" "$ROOT/Embedded/TrollStoreLite.app/trollstorehelper"
 chmod 755 "$ROOT/Embedded/TrollStoreLite.app/TrollStoreLite" "$ROOT/Embedded/TrollStoreLite.app/trollstorehelper" "$ROOT/Embedded/TrollStoreLite.app/ldid"
+# iOS 27 SPTM: a main executable with flags=0 (ldid default) and no team id
+# is refused at exec; mark the two executables ad hoc in their CodeDirectory.
+python3 "$ROOT/scripts/csadhoc.py" "$ROOT/Embedded/TrollStoreLite.app/TrollStoreLite" "$ROOT/Embedded/TrollStoreLite.app/trollstorehelper"
 cp "$ROOT/Embedded/TrollStoreLite.app/AppIcon60x60@2x.png" "$ROOT/Embedded/TrollStoreLiteIcon.png"
 echo "Embedded TrollStoreLite.app refreshed (helper signed with entitlements)"
