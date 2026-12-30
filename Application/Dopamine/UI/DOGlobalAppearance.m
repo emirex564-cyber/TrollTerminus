@@ -110,4 +110,14 @@
     return window.frame.size.height < SE_PHONE_SIZE_CONST + 50;
 }
 
++ (UIColor *)accentColor
+{
+    return [UIColor colorWithRed:0.30 green:0.89 blue:0.53 alpha:1.0];
+}
+
++ (UIColor *)accentColorDim
+{
+    return [UIColor colorWithRed:0.14 green:0.55 blue:0.34 alpha:1.0];
+}
+
 @end

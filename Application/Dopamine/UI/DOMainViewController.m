@@ -17,11 +17,83 @@
 #import <sys/sysctl.h>
 #import <libjailbreak/libjailbreak.h>
 
+@interface TTQuickTile : UIControl
+@end
+
+@implementation TTQuickTile
+
+- (instancetype)initWithAction:(UIAction *)action tint:(UIColor *)tint
+{
+    self = [super init];
+    if (self) {
+        self.translatesAutoresizingMaskIntoConstraints = NO;
+        self.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.065];
+        self.layer.cornerRadius = 18.0;
+        self.layer.cornerCurve = kCACornerCurveContinuous;
+        self.layer.borderWidth = 1.0;
+        self.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.08].CGColor;
+
+        UIView *iconBg = [[UIView alloc] init];
+        iconBg.translatesAutoresizingMaskIntoConstraints = NO;
+        iconBg.backgroundColor = [tint colorWithAlphaComponent:0.18];
+        iconBg.layer.cornerRadius = 10.0;
+        iconBg.layer.cornerCurve = kCACornerCurveContinuous;
+        iconBg.userInteractionEnabled = NO;
+        [self addSubview:iconBg];
+
+        UIImageView *icon = [[UIImageView alloc] initWithImage:action.image];
+        icon.tintColor = tint;
+        icon.contentMode = UIViewContentModeScaleAspectFit;
+        icon.preferredSymbolConfiguration = [UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightSemibold];
+        icon.translatesAutoresizingMaskIntoConstraints = NO;
+        icon.userInteractionEnabled = NO;
+        [iconBg addSubview:icon];
+
+        UILabel *label = [[UILabel alloc] init];
+        label.text = action.title;
+        label.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightSemibold];
+        label.textColor = [UIColor colorWithWhite:1.0 alpha:0.92];
+        label.textAlignment = NSTextAlignmentCenter;
+        label.adjustsFontSizeToFitWidth = YES;
+        label.minimumScaleFactor = 0.75;
+        label.userInteractionEnabled = NO;
+        label.translatesAutoresizingMaskIntoConstraints = NO;
+        [self addSubview:label];
+
+        [NSLayoutConstraint activateConstraints:@[
+            [iconBg.topAnchor constraintEqualToAnchor:self.topAnchor constant:11],
+            [iconBg.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
+            [iconBg.widthAnchor constraintEqualToConstant:30],
+            [iconBg.heightAnchor constraintEqualToConstant:30],
+            [icon.centerXAnchor constraintEqualToAnchor:iconBg.centerXAnchor],
+            [icon.centerYAnchor constraintEqualToAnchor:iconBg.centerYAnchor],
+            [icon.widthAnchor constraintEqualToConstant:18],
+            [icon.heightAnchor constraintEqualToConstant:18],
+            [label.topAnchor constraintEqualToAnchor:iconBg.bottomAnchor constant:6],
+            [label.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:4],
+            [label.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-4],
+        ]];
+
+        [self addAction:action forControlEvents:UIControlEventTouchUpInside];
+    }
+    return self;
+}
+
+- (void)setEnabled:(BOOL)enabled
+{
+    [super setEnabled:enabled];
+    self.alpha = enabled ? 1.0 : 0.32;
+    self.userInteractionEnabled = enabled;
+}
+
+@end
+
 @interface DOMainViewController ()
 
 @property DOJailbreakButton *jailbreakBtn;
 @property NSArray<NSLayoutConstraint *> *jailbreakButtonConstraints;
 @property DOActionMenuButton *updateButton;
+@property UIView *quickTilesView;
 @property(nonatomic) BOOL hideStatusBar;
 @property(nonatomic) BOOL hideHomeIndicator;
 
@@ -34,22 +106,86 @@
     [self setupStack];
 }
 
+static UIColor *TTTileTint(NSInteger idx)
+{
+    switch (idx % 4) {
+        case 0: return [UIColor colorWithRed:0.30 green:0.89 blue:0.53 alpha:1.0];
+        case 1: return [UIColor colorWithRed:0.22 green:0.78 blue:0.86 alpha:1.0];
+        case 2: return [UIColor colorWithRed:0.98 green:0.72 blue:0.25 alpha:1.0];
+        default: return [UIColor colorWithRed:0.78 green:0.55 blue:0.98 alpha:1.0];
+    }
+}
+
+- (UIView *)makeStatusCardWithSupported:(BOOL)supported stateText:(NSString *)stateText statusText:(NSString *)statusText
+{
+    UIView *card = [[UIView alloc] init];
+    card.translatesAutoresizingMaskIntoConstraints = NO;
+    card.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.06];
+    card.layer.cornerRadius = 15.0;
+    card.layer.cornerCurve = kCACornerCurveContinuous;
+    card.layer.borderWidth = 1.0;
+    card.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.07].CGColor;
+
+    UIView *dot = [[UIView alloc] init];
+    dot.translatesAutoresizingMaskIntoConstraints = NO;
+    dot.layer.cornerRadius = 4.0;
+    dot.backgroundColor = supported ? [DOGlobalAppearance accentColor] : [UIColor systemOrangeColor];
+    dot.layer.shadowColor = dot.backgroundColor.CGColor;
+    dot.layer.shadowOpacity = 0.9;
+    dot.layer.shadowRadius = 5.0;
+    dot.layer.shadowOffset = CGSizeZero;
+    [card addSubview:dot];
+
+    UILabel *title = [[UILabel alloc] init];
+    title.translatesAutoresizingMaskIntoConstraints = NO;
+    title.text = [NSString stringWithFormat:DOLocalizedString(@"TT_Status_Format"), [[DOEnvironmentManager sharedManager] systemVersion], stateText];
+    title.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    title.textColor = [UIColor whiteColor];
+    [card addSubview:title];
+
+    UILabel *sub = [[UILabel alloc] init];
+    sub.translatesAutoresizingMaskIntoConstraints = NO;
+    sub.text = statusText;
+    sub.font = [UIFont systemFontOfSize:11 weight:UIFontWeightRegular];
+    sub.textColor = [UIColor colorWithWhite:1.0 alpha:0.55];
+    sub.numberOfLines = 2;
+    [card addSubview:sub];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [dot.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:15],
+        [dot.centerYAnchor constraintEqualToAnchor:card.centerYAnchor],
+        [dot.widthAnchor constraintEqualToConstant:8],
+        [dot.heightAnchor constraintEqualToConstant:8],
+        [title.leadingAnchor constraintEqualToAnchor:dot.trailingAnchor constant:10],
+        [title.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-12],
+        [title.topAnchor constraintEqualToAnchor:card.topAnchor constant:10],
+        [sub.leadingAnchor constraintEqualToAnchor:title.leadingAnchor],
+        [sub.trailingAnchor constraintEqualToAnchor:title.trailingAnchor],
+        [sub.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:2],
+        [sub.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-10],
+    ]];
+    return card;
+}
+
 -(void)setupStack
 {
+    DOEnvironmentManager *envManager = [DOEnvironmentManager sharedManager];
+
     UIStackView *stackView = [[UIStackView alloc] init];
     [stackView setAxis:UILayoutConstraintAxisVertical];
-    [stackView setAlignment:UIStackViewAlignmentTrailing];
-    [stackView setDistribution:UIStackViewDistributionEqualSpacing];
+    [stackView setAlignment:UIStackViewAlignmentFill];
+    [stackView setDistribution:UIStackViewDistributionFill];
+    [stackView setSpacing:12];
     [stackView setTranslatesAutoresizingMaskIntoConstraints:NO];
 
     [self.view addSubview:stackView];
 
-
     int statusBarHeight = fmax(15, [[UIApplication sharedApplication] keyWindow].safeAreaInsets.top - 20);
+    BOOL homeButton = [DOGlobalAppearance isHomeButtonDevice];
 
     [NSLayoutConstraint activateConstraints:@[
-        [stackView.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor constant:statusBarHeight],//-35
-        [stackView.heightAnchor constraintEqualToAnchor:self.view.heightAnchor multiplier:[DOGlobalAppearance isHomeButtonDevice] ? 0.78 : 0.73]
+        [stackView.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor constant:statusBarHeight],
+        [stackView.heightAnchor constraintEqualToAnchor:self.view.heightAnchor multiplier:homeButton ? 0.80 : 0.74]
     ]];
 
     if ([[UIDevice currentDevice] userInterfaceIdiom] == UIUserInterfaceIdiomPad)
@@ -68,75 +204,160 @@
     else
     {
         [NSLayoutConstraint activateConstraints:@[
-            [stackView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:UI_PADDING],
-            [stackView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-UI_PADDING],
+            [stackView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:22],
+            [stackView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-22],
         ]];
     }
 
-    //Header
-    NSString *supportError = [[DOEnvironmentManager sharedManager] supportError];
-    NSString *mainSubtitle = supportError ?: [[DOEnvironmentManager sharedManager] versionSupportString];
-    DOHeaderView *headerView = [[DOHeaderView alloc] initWithImage: [UIImage imageNamed:@"Zenmine"] subtitles: @[
-        [DOGlobalAppearance mainSubtitleString:mainSubtitle],
-        [DOGlobalAppearance secondarySubtitleString:DOLocalizedString(@"Credits_Made_By")],
+    // ---- Header (brand + status card) ----
+    UIView *headerView = [[UIView alloc] init];
+    headerView.translatesAutoresizingMaskIntoConstraints = NO;
+
+    UIStackView *brandRow = [[UIStackView alloc] init];
+    brandRow.axis = UILayoutConstraintAxisHorizontal;
+    brandRow.alignment = UIStackViewAlignmentCenter;
+    brandRow.spacing = 12;
+    brandRow.translatesAutoresizingMaskIntoConstraints = NO;
+
+    UIImageView *logoView = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"ZenmineLogo"]];
+    logoView.translatesAutoresizingMaskIntoConstraints = NO;
+    logoView.contentMode = UIViewContentModeScaleAspectFill;
+    logoView.clipsToBounds = YES;
+    logoView.layer.cornerRadius = 15.0;
+    logoView.layer.cornerCurve = kCACornerCurveContinuous;
+    logoView.layer.borderWidth = 1.5;
+    logoView.layer.borderColor = [[DOGlobalAppearance accentColor] colorWithAlphaComponent:0.6].CGColor;
+    [logoView.widthAnchor constraintEqualToConstant:54].active = YES;
+    [logoView.heightAnchor constraintEqualToConstant:54].active = YES;
+
+    UIStackView *brandText = [[UIStackView alloc] init];
+    brandText.axis = UILayoutConstraintAxisVertical;
+    brandText.alignment = UIStackViewAlignmentLeading;
+    brandText.spacing = 2;
+    brandText.translatesAutoresizingMaskIntoConstraints = NO;
+
+    UIImage *wordmarkImage = [UIImage imageNamed:@"Zenmine"];
+    UIImageView *wordmark = [[UIImageView alloc] initWithImage:wordmarkImage];
+    wordmark.translatesAutoresizingMaskIntoConstraints = NO;
+    wordmark.contentMode = UIViewContentModeScaleAspectFit;
+    if (wordmarkImage.size.height > 0) {
+        [wordmark.heightAnchor constraintEqualToConstant:25].active = YES;
+        [wordmark.widthAnchor constraintEqualToAnchor:wordmark.heightAnchor multiplier:wordmarkImage.size.width / wordmarkImage.size.height].active = YES;
+    }
+
+    UILabel *subtitle = [[UILabel alloc] init];
+    subtitle.text = DOLocalizedString(@"TT_Subtitle");
+    subtitle.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    subtitle.textColor = [[DOGlobalAppearance accentColor] colorWithAlphaComponent:0.95];
+
+    [brandText addArrangedSubview:wordmark];
+    [brandText addArrangedSubview:subtitle];
+    [brandRow addArrangedSubview:logoView];
+    [brandRow addArrangedSubview:brandText];
+
+    NSString *supportError = [envManager supportError];
+    BOOL supported = supportError == nil && [envManager isSupported];
+    BOOL isJailbroken = [envManager isJailbroken] || [envManager isJailbrokenWithOtherJailbreak];
+    NSString *stateText = supported ? (isJailbroken ? DOLocalizedString(@"TT_Jailbroken") : DOLocalizedString(@"TT_Ready")) : DOLocalizedString(@"TT_Unsupported");
+    UIView *statusCard = [self makeStatusCardWithSupported:supported stateText:stateText statusText:supportError ?: [envManager versionSupportString]];
+
+    [headerView addSubview:brandRow];
+    [headerView addSubview:statusCard];
+    [NSLayoutConstraint activateConstraints:@[
+        [brandRow.topAnchor constraintEqualToAnchor:headerView.topAnchor],
+        [brandRow.leadingAnchor constraintEqualToAnchor:headerView.leadingAnchor],
+        [brandRow.trailingAnchor constraintLessThanOrEqualToAnchor:headerView.trailingAnchor],
+        [statusCard.topAnchor constraintEqualToAnchor:brandRow.bottomAnchor constant:14],
+        [statusCard.leadingAnchor constraintEqualToAnchor:headerView.leadingAnchor],
+        [statusCard.trailingAnchor constraintEqualToAnchor:headerView.trailingAnchor],
+        [statusCard.bottomAnchor constraintEqualToAnchor:headerView.bottomAnchor],
     ]];
-    
     [stackView addArrangedSubview:headerView];
 
-    [NSLayoutConstraint activateConstraints:@[
-        [headerView.leadingAnchor constraintEqualToAnchor:stackView.leadingAnchor constant:5],
-        [headerView.trailingAnchor constraintEqualToAnchor:stackView.trailingAnchor]
-    ]];
-    
-    //Action Menu
-    DOActionMenuView *actionView = [[DOActionMenuView alloc] initWithActions:@[
-        [UIAction actionWithTitle:DOLocalizedString(@"Menu_Settings_Title") image:[UIImage systemImageNamed:@"gearshape" withConfiguration:[DOGlobalAppearance smallIconImageConfiguration]] identifier:@"settings" handler:^(__kindof UIAction * _Nonnull action) {
-            [self.navigationController pushViewController:[[DOSettingsController alloc] init] animated:YES];
-        }],
-        [UIAction actionWithTitle:DOLocalizedString(@"Menu_Restart_SpringBoard_Title") image:[UIImage systemImageNamed:@"arrow.clockwise" withConfiguration:[DOGlobalAppearance smallIconImageConfiguration]] identifier:@"respring" handler:^(__kindof UIAction * _Nonnull action) {
-            [self fadeToBlack:^{
-                [[DOEnvironmentManager sharedManager] respring];
-            }];
-        }],
-        [UIAction actionWithTitle:DOLocalizedString(@"Menu_Reboot_Userspace_Title") image:[UIImage systemImageNamed:@"arrow.clockwise.circle" withConfiguration:[DOGlobalAppearance smallIconImageConfiguration]] identifier:@"reboot-userspace" handler:^(__kindof UIAction * _Nonnull action) {
-            [self fadeToBlack:^{
-                [[DOEnvironmentManager sharedManager] rebootUserspace];
-            }];
-        }],
-        [UIAction actionWithTitle:DOLocalizedString(@"Menu_Credits_Title") image:[UIImage systemImageNamed:@"info.circle" withConfiguration:[DOGlobalAppearance smallIconImageConfiguration]] identifier:@"credits" handler:^(__kindof UIAction * _Nonnull action) {
-            [self.navigationController pushViewController:[[DOCreditsViewController alloc] init] animated:YES];
-        }]
-    ] delegate:self];
-    
-    [stackView addArrangedSubview: actionView];
+    // ---- Quick action tiles ----
+    UIAction *settingsAction = [UIAction actionWithTitle:DOLocalizedString(@"Menu_Settings_Title") image:[UIImage systemImageNamed:@"gearshape.fill"] identifier:@"settings" handler:^(__kindof UIAction * _Nonnull action) {
+        [self.navigationController pushViewController:[[DOSettingsController alloc] init] animated:YES];
+    }];
+    UIAction *respringAction = [UIAction actionWithTitle:DOLocalizedString(@"Menu_Restart_SpringBoard_Title") image:[UIImage systemImageNamed:@"arrow.clockwise"] identifier:@"respring" handler:^(__kindof UIAction * _Nonnull action) {
+        [self fadeToBlack:^{
+            [[DOEnvironmentManager sharedManager] respring];
+        }];
+    }];
+    UIAction *rebootAction = [UIAction actionWithTitle:DOLocalizedString(@"Menu_Reboot_Userspace_Title") image:[UIImage systemImageNamed:@"power"] identifier:@"reboot-userspace" handler:^(__kindof UIAction * _Nonnull action) {
+        [self fadeToBlack:^{
+            [[DOEnvironmentManager sharedManager] rebootUserspace];
+        }];
+    }];
+    UIAction *creditsAction = [UIAction actionWithTitle:DOLocalizedString(@"Menu_Credits_Title") image:[UIImage systemImageNamed:@"info"] identifier:@"credits" handler:^(__kindof UIAction * _Nonnull action) {
+        [self.navigationController pushViewController:[[DOCreditsViewController alloc] init] animated:YES];
+    }];
 
+    TTQuickTile *settingsTile = [[TTQuickTile alloc] initWithAction:settingsAction tint:TTTileTint(0)];
+    TTQuickTile *respringTile = [[TTQuickTile alloc] initWithAction:respringAction tint:TTTileTint(1)];
+    TTQuickTile *rebootTile = [[TTQuickTile alloc] initWithAction:rebootAction tint:TTTileTint(2)];
+    TTQuickTile *creditsTile = [[TTQuickTile alloc] initWithAction:creditsAction tint:TTTileTint(3)];
+    respringTile.enabled = [envManager isJailbroken];
+    rebootTile.enabled = [envManager isJailbroken];
+
+    UIStackView *tileRow1 = [[UIStackView alloc] initWithArrangedSubviews:@[settingsTile, respringTile]];
+    tileRow1.axis = UILayoutConstraintAxisHorizontal;
+    tileRow1.distribution = UIStackViewDistributionFillEqually;
+    tileRow1.spacing = 10;
+    tileRow1.translatesAutoresizingMaskIntoConstraints = NO;
+
+    UIStackView *tileRow2 = [[UIStackView alloc] initWithArrangedSubviews:@[rebootTile, creditsTile]];
+    tileRow2.axis = UILayoutConstraintAxisHorizontal;
+    tileRow2.distribution = UIStackViewDistributionFillEqually;
+    tileRow2.spacing = 10;
+    tileRow2.translatesAutoresizingMaskIntoConstraints = NO;
+
+    UIStackView *tiles = [[UIStackView alloc] initWithArrangedSubviews:@[tileRow1, tileRow2]];
+    tiles.axis = UILayoutConstraintAxisVertical;
+    tiles.spacing = 10;
+    tiles.translatesAutoresizingMaskIntoConstraints = NO;
     [NSLayoutConstraint activateConstraints:@[
-        [actionView.leadingAnchor constraintEqualToAnchor:stackView.leadingAnchor],
-        [actionView.trailingAnchor constraintEqualToAnchor:stackView.trailingAnchor],
+        [tileRow1.heightAnchor constraintEqualToConstant:78],
+        [tileRow2.heightAnchor constraintEqualToConstant:78],
     ]];
-    
-    
+    self.quickTilesView = tiles;
+    [stackView addArrangedSubview:tiles];
+
+    // flexible spacer pushes the CTA to the bottom
+    UIView *spacer = [[UIView alloc] init];
+    [spacer setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisVertical];
+    [spacer setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisVertical];
+    [stackView addArrangedSubview:spacer];
+
+    UILabel *hint = [[UILabel alloc] init];
+    hint.text = DOLocalizedString(@"TT_Store_Hint");
+    hint.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightMedium];
+    hint.textColor = [UIColor colorWithWhite:1.0 alpha:0.42];
+    hint.textAlignment = NSTextAlignmentCenter;
+    [stackView addArrangedSubview:hint];
+
     UIView *buttonPlaceHolder = [[UIView alloc] init];
     [buttonPlaceHolder setTranslatesAutoresizingMaskIntoConstraints:NO];
     [stackView addArrangedSubview:buttonPlaceHolder];
     [NSLayoutConstraint activateConstraints:@[
-        [buttonPlaceHolder.heightAnchor constraintEqualToConstant:60]
+        [buttonPlaceHolder.heightAnchor constraintEqualToConstant:62]
     ]];
-    
-    //Jailbreak Button
-    BOOL isJailbroken = [[DOEnvironmentManager sharedManager] isJailbroken] || [[DOEnvironmentManager sharedManager] isJailbrokenWithOtherJailbreak];
-    BOOL isSupported = [[DOEnvironmentManager sharedManager] isSupported];
 
+    //Jailbreak Button
     NSString *jailbreakButtonTitle = [self jailbreakButtonTitle];
-        
+
     UIImage *jailbreakButtonImage;
-    if (isSupported)
-        jailbreakButtonImage = [UIImage systemImageNamed:@"lock.open" withConfiguration:[DOGlobalAppearance smallIconImageConfiguration]];
+    if (supported)
+        jailbreakButtonImage = [UIImage systemImageNamed:@"shippingbox.fill" withConfiguration:[DOGlobalAppearance smallIconImageConfiguration]];
     else
         jailbreakButtonImage = [UIImage systemImageNamed:@"lock.slash" withConfiguration:[DOGlobalAppearance smallIconImageConfiguration]];
-    
+
     self.jailbreakBtn = [[DOJailbreakButton alloc] initWithAction: [UIAction actionWithTitle:jailbreakButtonTitle image:jailbreakButtonImage identifier:@"jailbreak" handler:^(__kindof UIAction * _Nonnull action) {
-        [actionView hide];
+        [self.quickTilesView setUserInteractionEnabled:NO];
+        [UIView animateWithDuration:0.3 animations:^{
+            self.quickTilesView.alpha = 0.0;
+            self.quickTilesView.transform = CGAffineTransformMakeScale(0.92, 0.92);
+            hint.alpha = 0.0;
+        }];
         [self.jailbreakBtn expandButton: self.jailbreakButtonConstraints];
 
         self.updateButton.userInteractionEnabled = NO;
@@ -144,11 +365,11 @@
             [headerView setTransform:CGAffineTransformMakeTranslation(0, -25)];
             self.updateButton.alpha = 0;
         } completion:nil];
-        
+
         [self startJailbreak];
-        
+
     }]];
-    self.jailbreakBtn.enabled = !isJailbroken && isSupported;
+    self.jailbreakBtn.enabled = !isJailbroken && supported;
 
     [self.view addSubview:self.jailbreakBtn];
 

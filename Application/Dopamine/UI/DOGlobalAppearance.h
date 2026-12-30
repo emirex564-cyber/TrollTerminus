@@ -34,6 +34,8 @@ NS_ASSUME_NONNULL_BEGIN
 + (UIColor*)windowColorWithAlpha:(float)alpha;
 + (BOOL)isRTL;
 + (BOOL)isSmallDevice;
++ (UIColor *)accentColor;
++ (UIColor *)accentColorDim;
 
 @end
 

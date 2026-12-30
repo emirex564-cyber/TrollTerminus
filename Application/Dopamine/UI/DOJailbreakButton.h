@@ -15,8 +15,12 @@
 NS_ASSUME_NONNULL_BEGIN
 
 @interface DOJailbreakButton : UIView
+{
+    CAGradientLayer *_gradientLayer;
+}
 
 @property DOActionMenuButton *button;
+@property (nonatomic, readonly) CAGradientLayer *gradientLayer;
 @property UIView<DOLogViewProtocol> *logView;
 @property DOPkgManagerPickerView *pkgManagerPickerView;
 

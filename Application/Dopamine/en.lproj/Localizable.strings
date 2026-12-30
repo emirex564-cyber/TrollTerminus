@@ -129,3 +129,15 @@
 "Status_Title_Select_Package_Managers" = "Select Store";
 "Select_Package_Managers_Install_Message" = "TrollStore Lite will be installed to /var/jb/Applications";
 "Continue" = "Continue";
+
+// TrollTerminus UI
+"TT_Subtitle" = "Installer (Trollstore Lite)";
+"TT_Status_Format" = "iOS %@ • %@";
+"TT_Ready" = "Ready";
+"TT_Jailbroken" = "Jailbroken";
+"TT_Unsupported" = "Unsupported";
+"TT_Store_Hint" = "TrollStore Lite → /var/jb/Applications";
+"TT_Credits_Blurb" = "TrollStore Lite + Terminus jailbreak for iPhone 11 on iOS 27.2.1.";
+"Reset_Settings" = "Reset Settings";
+"Injecting Launchd Hook" = "Injecting Launchd Hook";
+"Waiting For Launchd Hook" = "Waiting For Launchd Hook";

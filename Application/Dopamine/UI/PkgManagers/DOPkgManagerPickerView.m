@@ -115,7 +115,7 @@
 {
     NSArray *selected = [[DOUIManager sharedInstance] enabledPackageManagerKeys];
     self.continueAction.enabled = selected.count > 0;
-    self.continueAction.backgroundColor = [UIColor colorWithWhite:1.0 alpha:selected.count > 0 ? 0.2 : 0.1];
+    self.continueAction.backgroundColor = selected.count > 0 ? [DOGlobalAppearance accentColor] : [UIColor colorWithWhite:1.0 alpha:0.12];
 }
 
 @end

@@ -17,15 +17,40 @@
 {
     if (self = [super init])
     {
-        self.backgroundColor = [DOThemeManager menuColorWithAlpha:1.0];
-        self.layer.cornerRadius = 14;
-        self.layer.masksToBounds = YES;
-        self.layer.cornerCurve = kCACornerCurveContinuous;
         self.translatesAutoresizingMaskIntoConstraints = NO;
+        self.backgroundColor = [UIColor clearColor];
+        self.layer.cornerRadius = 22.0;
+        self.layer.cornerCurve = kCACornerCurveContinuous;
+        self.layer.masksToBounds = NO;
+        self.layer.shadowColor = [DOGlobalAppearance accentColor].CGColor;
+        self.layer.shadowOpacity = 0.35;
+        self.layer.shadowRadius = 16.0;
+        self.layer.shadowOffset = CGSizeMake(0, 8);
+
+        _gradientLayer = [CAGradientLayer layer];
+        _gradientLayer.colors = @[
+            (id)[UIColor colorWithRed:0.20 green:0.78 blue:0.50 alpha:1.0].CGColor,
+            (id)[UIColor colorWithRed:0.04 green:0.48 blue:0.32 alpha:1.0].CGColor,
+        ];
+        _gradientLayer.startPoint = CGPointMake(0.0, 0.0);
+        _gradientLayer.endPoint = CGPointMake(1.0, 1.0);
+        _gradientLayer.cornerRadius = 22.0;
+        _gradientLayer.cornerCurve = kCACornerCurveContinuous;
+        _gradientLayer.borderWidth = 1.0;
+        _gradientLayer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.18].CGColor;
+        [self.layer insertSublayer:_gradientLayer atIndex:0];
 
         self.button = [DOActionMenuButton buttonWithAction:actions chevron:NO];
         [self.button setContentHorizontalAlignment:UIControlContentHorizontalAlignmentCenter];
         self.button.translatesAutoresizingMaskIntoConstraints = NO;
+        UIButtonConfiguration *cfg = self.button.configuration;
+        cfg.titleTextAttributesTransformer = ^NSDictionary<NSAttributedStringKey,id> * _Nonnull(NSDictionary<NSAttributedStringKey,id> * _Nonnull textAttributes) {
+            NSMutableDictionary<NSAttributedStringKey,id> *m = textAttributes.mutableCopy;
+            m[NSFontAttributeName] = [UIFont systemFontOfSize:18 weight:UIFontWeightBold];
+            return m;
+        };
+        cfg.imagePadding = 8;
+        self.button.configuration = cfg;
         [self addSubview:self.button];
         [NSLayoutConstraint activateConstraints:@[
             [self.button.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
@@ -37,6 +62,13 @@
     return self;
 }
 
+- (void)layoutSubviews
+{
+    [super layoutSubviews];
+    _gradientLayer.frame = self.bounds;
+    self.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:self.layer.cornerRadius].CGPath;
+}
+
 - (void)expandButton:(NSArray<NSLayoutConstraint *> *)constraints
 {
     if (self.didExpand)
@@ -46,6 +78,8 @@
     [self lockMutex];
         
     self.didExpand = TRUE;
+    self.layer.cornerRadius = 30.0;
+    _gradientLayer.cornerRadius = 30.0;
 
     UIWindow *window = [[UIApplication sharedApplication] keyWindow];
 
@@ -148,7 +182,7 @@
     titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
     titleLabel.text = DOLocalizedString(@"Status_Title_Jailbreaking");
     titleLabel.textColor = [UIColor whiteColor];
-    titleLabel.font = [UIFont systemFontOfSize:18 weight:UIFontWeightRegular];
+    titleLabel.font = [UIFont systemFontOfSize:18 weight:UIFontWeightSemibold];
     titleLabel.textAlignment = NSTextAlignmentCenter;
     titleLabel.alpha = 0.0;
     [self addSubview:titleLabel];

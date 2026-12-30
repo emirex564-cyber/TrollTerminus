@@ -6,13 +6,13 @@
 		<key>key</key>
 		<string>default</string>
 		<key>name</key>
-		<string>Dopamine</string>
+		<string>TrollTerminus</string>
 		<key>image</key>
 		<string>Background_Green.jpg</string>
 		<key>actionMenuColor</key>
-		<string>723f3f3f</string>
+		<string>D90C2E22</string>
 		<key>windowColor</key>
-		<string>994c4c4c</string>
+		<string>F20B241B</string>
 		<key>blur</key>
 		<integer>18</integer>
 		<key>titleShadow</key>

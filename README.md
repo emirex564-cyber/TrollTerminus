@@ -27,3 +27,10 @@ Zenmine/Dopamine tabanlıdır; **TrollStore Lite fork'u** ile birleştirilmişti
 2. Uygulamayı aç → **Install TrollStore** → "Select Store" ekranında **TrollStore Lite**'ı seç → devam et.
 3. Jailbreak bitince TrollStore Lite ana ekrana gelir (silinemez). Onunla istediğin IPA'yı kur;
    uygulama menüsünden **Entitlement Manager**, **Switch to User/System Registration** kullanılabilir.
+
+## v1.1 (Installer update)
+- Uygulama adı: **TrollTerminus Installer (Trollstore Lite)**. Ana ekran yeniden tasarlandı (durum kartı, kutucuk menü, yeşil gradyan buton).
+- **Ayarlar ekranı yeniden yazıldı**: iOS 27'de çalışmayan özel Preferences.framework tabanlı liste kaldırıldı; artık native UIKit ayarlar ekranı (exploit seçimi, tweak/JIT/iDownload/jetsam, aksiyonlar, tema, boot logo, kaynak kodu).
+- **"Ortam Başlatılıyor" takılması düzeltildi**: launchd hook enjeksiyonu artık adım adım loglanıyor, jbctl/opainject/launchdhook bekleme adımları zaman aşımına sahip ve bir kez otomatik yeniden deneniyor; hata olursa takılmak yerine opainject çıktısıyla birlikte hata ekranı gösteriliyor.
+- BaseBin (jbctl, opainject, launchdhook, boomerang, libjailbreak...) doğrulanmış upstream zenmine v1.0.5 Xcode derlemesiyle değiştirildi (arm64e ABI v2).
+- Credits ekranı da native UIKit'e taşındı; güncelleme kontrolü kendi deposuna yönlendirildi.

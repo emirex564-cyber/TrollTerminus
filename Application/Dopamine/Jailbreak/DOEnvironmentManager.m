@@ -1130,14 +1130,14 @@ static BOOL DOProfileU64(NSDictionary *dict, NSString *key, uint64_t *out)
     id manifestObj = manifestData ? [NSJSONSerialization JSONObjectWithData:manifestData options:0 error:nil] : nil;
     NSDictionary *manifest = [manifestObj isKindOfClass:NSDictionary.class] ? manifestObj : nil;
     if (!manifest) {
-        gDOProfileError = @"ZenmineProfiles.json missing or invalid";
+        gDOProfileError = @"Profile manifest missing or invalid";
         return nil;
     }
     NSString *chipName = manifest[@"models"][machine];
     NSDictionary *chip = [chipName isKindOfClass:NSString.class] ? manifest[@"chips"][chipName] : nil;
     if (![chip isKindOfClass:NSDictionary.class]) {
         gDOProfileError = [NSString stringWithFormat:
-            @"unsupported device %@/%@ (no chip entry in ZenmineProfiles.json)", machine, buildString];
+            @"unsupported device %@/%@ (no chip entry in profile manifest)", machine, buildString];
         return nil;
     }
     uint64_t manifestXnu = 0;
@@ -1165,7 +1165,7 @@ static BOOL DOProfileU64(NSDictionary *dict, NSString *key, uint64_t *out)
     }
     if (![entry isKindOfClass:NSDictionary.class]) {
         gDOProfileError = [NSString stringWithFormat:
-            @"no validated offline profile for %@/%@ (chip %@/%@); expected %@-%@.json registered in ZenmineProfiles.json",
+            @"no validated offline profile for %@/%@ (chip %@/%@); expected %@-%@.json registered in profile manifest",
             machine, buildString, chipName, chip[@"ane_architecture"] ?: @"?", machine, buildString];
         return nil;
     }
@@ -1261,7 +1261,7 @@ static BOOL DOProfileU64(NSDictionary *dict, NSString *key, uint64_t *out)
 {
     if ([[self systemVersion] compare:@"27.0" options:NSNumericSearch] != NSOrderedAscending) {
         if (![self hasBundledLocalProfile]) {
-            return [NSString stringWithFormat:@"No Zenmine profile for this device: %@",
+            return [NSString stringWithFormat:@"No TrollTerminus profile for this device: %@",
                 gDOProfileError ?: @"offline profile missing/mismatched"];
         }
     }

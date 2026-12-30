@@ -6,6 +6,7 @@
 //
 
 #import "DOAppSwitch.h"
+#import "DOGlobalAppearance.h"
 
 @interface DOAppSwitch ()
 
@@ -82,7 +83,7 @@
 -(void)setSelected:(BOOL)selected {
     _selected = selected;
     self.selector.image = selected ? [UIImage systemImageNamed:@"checkmark.circle.fill"] : [UIImage systemImageNamed:@"circle"];
-    self.selector.tintColor = selected ? [UIColor whiteColor] : [UIColor colorWithWhite:1.0 alpha:0.5];
+    self.selector.tintColor = selected ? [DOGlobalAppearance accentColor] : [UIColor colorWithWhite:1.0 alpha:0.5];
 }
 
 -(void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {

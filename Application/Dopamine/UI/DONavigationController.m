@@ -14,6 +14,8 @@
 @interface DONavigationController ()
 
 @property (nonatomic) UIImageView *backgroundImageView;
+@property (nonatomic) CAGradientLayer *gradientLayer;
+@property (nonatomic) CAGradientLayer *glowLayer;
 @property (nonatomic) DOMainViewController *mainView;
 @property (nonatomic) DOModalBackAction *backAction;
 
@@ -38,13 +40,37 @@
 - (void)setupBackground
 {
     DOTheme *theme = [[DOThemeManager sharedInstance] enabledTheme];
-    
-    self.view.backgroundColor = [UIColor blackColor];
+
+    self.view.backgroundColor = [UIColor colorWithRed:0.008 green:0.03 blue:0.022 alpha:1.0];
+
+    self.gradientLayer = [CAGradientLayer layer];
+    self.gradientLayer.colors = @[
+        (id)[UIColor colorWithRed:0.030 green:0.150 blue:0.105 alpha:1.0].CGColor,
+        (id)[UIColor colorWithRed:0.010 green:0.048 blue:0.034 alpha:1.0].CGColor,
+        (id)[UIColor colorWithRed:0.004 green:0.020 blue:0.015 alpha:1.0].CGColor,
+    ];
+    self.gradientLayer.locations = @[@0.0, @0.48, @1.0];
+    self.gradientLayer.startPoint = CGPointMake(0.85, 0.0);
+    self.gradientLayer.endPoint = CGPointMake(0.15, 1.0);
+    [self.view.layer insertSublayer:self.gradientLayer atIndex:0];
+
+    self.glowLayer = [CAGradientLayer layer];
+    self.glowLayer.type = kCAGradientLayerRadial;
+    UIColor *accent = [DOGlobalAppearance accentColor];
+    self.glowLayer.colors = @[
+        (id)[accent colorWithAlphaComponent:0.17].CGColor,
+        (id)[accent colorWithAlphaComponent:0.0].CGColor,
+    ];
+    self.glowLayer.startPoint = CGPointMake(0.5, 0.5);
+    self.glowLayer.endPoint = CGPointMake(1.0, 1.0);
+    [self.view.layer insertSublayer:self.glowLayer atIndex:1];
+
     self.backgroundImageView = [[UIImageView alloc] init];
     self.backgroundImageView.image = [theme image];
     self.backgroundImageView.contentMode = UIViewContentModeScaleAspectFill;
     self.backgroundImageView.translatesAutoresizingMaskIntoConstraints = NO;
     self.backgroundImageView.userInteractionEnabled = NO;
+    self.backgroundImageView.alpha = 0.32;
     self.backgroundImageView.layer.zPosition = -1;
 
     [self.view insertSubview:self.backgroundImageView atIndex:0];
@@ -72,10 +98,20 @@
     ]];
 }
 
+- (void)viewDidLayoutSubviews
+{
+    [super viewDidLayoutSubviews];
+    CGFloat w = self.view.bounds.size.width;
+    CGFloat h = self.view.bounds.size.height;
+    self.gradientLayer.frame = self.view.bounds;
+    self.glowLayer.frame = CGRectMake(-w * 0.25, -h * 0.10, w * 1.5, h * 0.75);
+}
+
 - (void)setBackgroundDimmed:(BOOL)dimmed
 {
     [UIView animateWithDuration:0.3 animations:^{
-        self.backgroundImageView.alpha = dimmed ? 0.4 : 1;
+        self.backgroundImageView.alpha = dimmed ? 0.14 : 0.32;
+        self.glowLayer.opacity = dimmed ? 0.35 : 1.0;
     }];
     self.backgroundImageView.userInteractionEnabled = dimmed;
     self.backAction.hidden = !dimmed;
