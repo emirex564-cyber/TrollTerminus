@@ -19,6 +19,14 @@ Built on Zenmine / Dopamine, rebranded as TrollTerminus, with a fused TrollStore
 - **English only**: the app ships only `en.lproj` and every UI string is English.
 - Profile: `iPhone12,1-24B156.json` + kernelcache/sptm/txm (24B156), check with `scripts/verify_profiles.py`.
 
+## What changed in v1.3.1
+
+- **TrollStore Lite now actually appears on the Home Screen** — ported the exact iOS 27 app-registration fixes from [EliasGabr/Dopamine-iPhone11](https://github.com/EliasGabr/Dopamine-iPhone11) (the way Sileo is installed there):
+  - `finalizeBootstrap` restarts `lsd` (`killall -9 lsd` + 1 s) before anything else; lsd was started before the jailbreak and does not carry the rootless hooks (embedded-registration gate) until it respawns (upstream commit `eca15e0`);
+  - after the install, `uicache -a` is retried up to 3 times (500 ms apart) and `installTrollStoreLite` restarts lsd first + runs the same retry loop;
+  - `BaseBin/rootlesshooks/lsd.x` + `uicache.x` synced with upstream (commit `bd1c39c`): `-[_LSDModifyClient clientIsEntitledForEmbeddedRegistrationOperations]` is forced to `YES`, and the uicache hook now flattens `_LSBundlePlugins` into the containerized registration dictionary array with an `LSOperationRequestContext` for uid 501;
+  - `BaseBin/basebin.tar` / `basebin.tc` rebuilt with the fixed `rootlesshooks.dylib` (trust cache regenerated for all 28 entries).
+
 ## What changed in v1.2
 
 - **Settings screen removed.** Its tile is replaced by a **TrollStore** pane (status, open/reinstall/refresh/respring, install log).

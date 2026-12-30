@@ -738,6 +738,38 @@ static NSString *TTTrollStoreLogDirectory(void)
     return [NSString stringWithContentsOfFile:logPath encoding:NSUTF8StringEncoding error:nil] ?: @"";
 }
 
+static BOOL gTTLsdRestartedForRegistration = NO;
+
+// Port of the Dopamine-iPhone11 iOS 27 registration fix (commit eca15e0):
+// lsd was started before the jailbreak and does not carry the rootless hooks
+// (including the embedded-registration gate) yet. Restart it so package
+// scripts and uicache can register jailbreak apps during this run.
+- (void)ttRestartLsdForRegistration
+{
+    if (gTTLsdRestartedForRegistration) return;
+    int r = exec_cmd_trusted(JBROOT_PATH("/usr/bin/killall"), "-9", "lsd", NULL);
+    usleep(1000 * 1000);
+    if (r == 0) gTTLsdRestartedForRegistration = YES;
+    [self ttLogTrollStore:[NSString stringWithFormat:@"lsd restart => %d", r]];
+}
+
+// Same retry loop Dopamine uses for Sileo after finalize: up to 3 attempts
+// of `uicache -a` with a short delay in between.
+- (int)ttUICacheAllWithRetries
+{
+    int uicacheResult = -1;
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        uicacheResult = exec_cmd_trusted(JBROOT_PATH("/usr/bin/uicache"), "-a", NULL);
+        if (uicacheResult == 0) break;
+        usleep(500 * 1000);
+    }
+    if (uicacheResult != 0) {
+        [[DOUIManager sharedInstance] sendLog:[NSString stringWithFormat:@"Warning: uicache returned %d", uicacheResult] debug:NO];
+    }
+    [self ttLogTrollStore:[NSString stringWithFormat:@"uicache -a retries => %d", uicacheResult]];
+    return uicacheResult;
+}
+
 - (NSString *)ttUICacheInfoForBundleID:(NSString *)bundleID
 {
     __block NSString *outText = nil;
@@ -786,6 +818,11 @@ static NSString *TTTrollStoreLogDirectory(void)
             NSString *dst = [appsDir stringByAppendingPathComponent:@"TrollStoreLite.app"];
             [fm createDirectoryAtPath:appsDir withIntermediateDirectories:YES attributes:nil error:nil];
 
+            // 0) Same precondition as Dopamine's Sileo install: lsd must be running
+            // with the rootless hooks (embedded-registration gate) before uicache
+            // can register anything. No-op if finalizeBootstrap already did it.
+            [self ttRestartLsdForRegistration];
+
             // 1) Preferred route - the same way the original repo installs Sileo: dpkg -i the bundled .deb
             int dpkgRet = -1;
             if ([fm fileExistsAtPath:bundledDeb]) {
@@ -832,7 +869,7 @@ static NSString *TTTrollStoreLogDirectory(void)
 
             // 4) Register with LaunchServices: uicache -p + -a (same as Sileo postinst), then TrollStore's own refresh
             int r1 = exec_cmd_trusted(JBROOT_PATH("/usr/bin/uicache"), "-p", dst.fileSystemRepresentation, NULL);
-            int r2 = exec_cmd_trusted(JBROOT_PATH("/usr/bin/uicache"), "-a", NULL);
+            int r2 = [self ttUICacheAllWithRetries];
             [self ttLogTrollStore:[NSString stringWithFormat:@"uicache -p => %d, uicache -a => %d", r1, r2]];
 
             NSString *helper = [dst stringByAppendingPathComponent:@"trollstorehelper"];
@@ -1171,6 +1208,12 @@ static NSString *TTTrollStoreLogDirectory(void)
 
 - (NSError *)finalizeBootstrap
 {
+    // Dopamine-iPhone11 iOS 27 fix (commit eca15e0): lsd was started before the
+    // jailbreak and does not carry the rootless hooks (including the embedded-
+    // registration gate) yet. Restart it so package scripts and uicache can
+    // register jailbreak apps during this run.
+    [self ttRestartLsdForRegistration];
+
     // Initial setup on first jailbreak
     if ([[NSFileManager defaultManager] fileExistsAtPath:JBROOT_PATH(@"/prep_bootstrap.sh")]) {
         [[DOUIManager sharedInstance] sendLog:@"Finalizing Bootstrap" debug:NO];
@@ -1263,6 +1306,11 @@ static NSString *TTTrollStoreLogDirectory(void)
 
     NSError *trollStoreError = [self installTrollStoreLite];
     if (trollStoreError) return trollStoreError;
+
+    // Register TrollStore Lite now that bootstrap is complete; an earlier
+    // package-script uicache may have run before lsd had the rootless hooks.
+    // (Same retry loop Dopamine uses for Sileo after finalize.)
+    [self ttUICacheAllWithRetries];
 
     return nil;
 }
