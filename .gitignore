@@ -1,0 +1,26 @@
+.DS_Store
+/.build
+/*.xcodeproj
+xcuserdata/
+xcshareddata/
+DerivedData/
+.swiftpm/xcode/
+Package.resolved
+/DerivedData
+/Application/Payload
+/.idea
+/Tools/fastPathSign/.build_*
+Exploits/kfd/kfd.framework/kfd
+*.ipa
+*.sha256
+*.tipa
+.sign/
+'
+# TrollTerminus
+/dist/
+/.theos/
+**/.theos/
+/out/
+TrollStoreLite-Fork/**/.theos/
+scripts/tt_paths.json
+'

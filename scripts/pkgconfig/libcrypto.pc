@@ -1,0 +1,5 @@
+Name: libcrypto
+Description: stub for theos pkg-config
+Version: 3.0
+Cflags:
+Libs:

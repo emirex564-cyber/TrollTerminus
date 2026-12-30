@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+import os, sys, json, shutil, subprocess, plistlib, zipfile, hashlib
+sys.path.insert(0,'/home/superbot/work')
+ROOT=os.environ.get('TT_ROOT','/home/superbot/work/TrollTerminus')
+OUTP='/home/superbot/work/tt_out'
+os.makedirs(ROOT+'/scripts',exist_ok=True)
+_d=json.load(open('/home/superbot/work/paths.json'))
+json.dump({k:(v.replace('/home/superbot/work/zenmine',ROOT,1) if isinstance(v,str) and v.startswith('/home/superbot/work/zenmine') else v) for k,v in _d.items()}, open(ROOT+'/scripts/tt_paths.json','w'))
+src=open('/home/superbot/work/build_frameworks.py').read().replace("/home/superbot/work/zenmine", ROOT).replace("/home/superbot/work/paths.json", ROOT+"/scripts/tt_paths.json").replace("/home/superbot/work/out", OUTP).replace("if __name__=='__main__':","if False:")
+G={}
+exec(compile(src,'bf','exec'), G)
+globals().update({k:v for k,v in G.items() if not k.startswith('__')})
+
+def all_header_dirs():
+    dirs=set()
+    for root,_,files in os.walk(APP+'/Dopamine'):
+        for f in files:
+            if f.endswith('.h'): dirs.add(root)
+    return sorted(dirs)
+
+def build_app():
+    name='Dopamine'
+    settings=settings_for(name)
+    deploy=settings.get('IPHONEOS_DEPLOYMENT_TARGET','15.0')
+    srcs=[s for s in sources_for(name) if s.endswith(('.m','.c','.S','.s','.mm','.cpp'))]
+    print('app sources', len(srcs))
+    extra=set(all_header_dirs()); extra.add(APP+'/Dopamine/Headers')
+    inc=sorted(extra)
+    objs_out=compile_target('Dopamine', srcs, deploy, inc, os.path.join(OBJ,'Dopamine'))
+    appdir=os.path.join(PROD,'TrollTerminus.app')
+    if os.path.exists(appdir): shutil.rmtree(appdir)
+    os.makedirs(appdir)
+    fws, others = framework_inputs('Dopamine')
+    print('fws', fws); print('others', others)
+    binp=os.path.join(appdir,'TrollTerminus')
+    cmd=[CLANG,'-target','arm64-apple-ios%s'%deploy,'-isysroot',SDK,'-F'+PROD,'-F'+APP+'/Frameworks',
+         '-L'+ROOT+'/BaseBin/.build','-L'+APP+'/Dopamine/Dependencies',
+         '-Xlinker','-rpath','-Xlinker','@executable_path/Frameworks','-o',binp]+objs_out
+    for f in fws: cmd+=['-framework',f]
+    # resolve others: replace relative group paths
+    realothers=[]
+    for o in others:
+        if o.startswith('-l'): realothers.append(o); continue
+        if not os.path.exists(o):
+            base=os.path.basename(o)
+            for r,_,files in os.walk(APP):
+                if base in files: o=os.path.join(r,base); break
+        realothers.append(o)
+    realothers.append('/home/superbot/work/libzstd-arm64.a')
+    cmd+=realothers
+    run(cmd)
+    # Info.plist
+    ip=os.path.join(APP,'Dopamine','Info.plist')
+    pl=plistlib.load(open(ip,'rb'))
+    gen={
+      'CFBundleDevelopmentRegion':'en',
+      'CFBundleDisplayName':'TrollTerminus',
+      'CFBundleExecutable':'TrollTerminus',
+      'CFBundleIdentifier':'com.trollterminus.installer',
+      'CFBundleInfoDictionaryVersion':'6.0',
+      'CFBundleName':'TrollTerminus',
+      'CFBundlePackageType':'APPL',
+      'CFBundleShortVersionString':'1.0',
+      'CFBundleVersion':'1',
+      'LSRequiresIPhoneOS':True,
+      'MinimumOSVersion':'15.0',
+      'UIDeviceFamily':[1,2],
+      'CFBundleSupportedPlatforms':['iPhoneOS'],
+      'DTPlatformName':'iphoneos',
+      'DTSDKName':'iphoneos16.5',
+      'NSPhotoLibraryUsageDescription':'Zenmine needs to access your photo library to support picking a boot logo',
+      'UIApplicationSupportsIndirectInputEvents':True,
+      'UILaunchStoryboardName':'LaunchScreen',
+      'UISupportedInterfaceOrientations':['UIInterfaceOrientationPortrait','UIInterfaceOrientationLandscapeLeft','UIInterfaceOrientationLandscapeRight'],
+      'UISupportedInterfaceOrientations~ipad':['UIInterfaceOrientationPortrait','UIInterfaceOrientationPortraitUpsideDown','UIInterfaceOrientationLandscapeLeft','UIInterfaceOrientationLandscapeRight'],
+      'UIFileSharingEnabled':True,
+      'UILaunchScreen':{},
+      'CFBundleIcons':{'CFBundlePrimaryIcon':{'CFBundleIconFiles':['Icon-60@2x','Icon-60@3x','Icon-Small@2x','Icon-Small@3x','Icon-76@2x','Icon-83.5@2x','Icon-40@2x','Icon-40@3x','Icon-29@2x','Icon-29@3x'],'CFBundleIconName':'AppIcon'}},
+    }
+    m=dict(gen); m.update(pl)
+    # workflow's final tweaks (ensure)
+    m['UIFileSharingEnabled']=True
+    m['UILaunchScreen']={}
+    with open(os.path.join(appdir,'Info.plist'),'wb') as f: plistlib.dump(m,f,fmt=plistlib.FMT_BINARY)
+    open(os.path.join(appdir,'PkgInfo'),'w').write('APPL????')
+    # resources
+    for kind,nm,val in resources_for(name):
+        if kind=='file':
+            if val is None: continue
+            v=val
+            if not isinstance(v,str) or not os.path.exists(v):
+                print('  skip missing resource', nm, v); continue
+            if os.path.basename(v)=='Info.plist' and '/Resources/' in v: pass
+            if v.endswith('.xcassets'):
+                copy_assets(v, appdir); continue
+            if os.path.isdir(v):
+                print('  SKIP dir resource', v); continue
+            shutil.copy2(v, os.path.join(appdir, os.path.basename(v)))
+        else:
+            # variant group: name, kids [(childid,'en.lproj/Localizable.strings'),...]
+            if nm=='LaunchScreen.storyboard':
+                continue
+            for cid,cp in val:
+                full=paths.get(cid)
+                if not full or not isinstance(full,str) or not os.path.exists(full):
+                    # try relative to app Dopamine dir
+                    cand=os.path.join(APP,'Dopamine',cp)
+                    full=cand if os.path.exists(cand) else None
+                if full:
+                    dst=os.path.join(appdir, cp)
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    shutil.copy2(full,dst)
+
+    # ---- TrollTerminus branding + embedded TrollStore Lite ----
+    for f in sorted(os.listdir(ROOT+'/Branding')):
+        shutil.copy2(os.path.join(ROOT,'Branding',f), os.path.join(appdir,f))
+    emb=os.path.join(appdir,'TrollStoreLite.app')
+    if os.path.exists(emb): shutil.rmtree(emb)
+    shutil.copytree(ROOT+'/Embedded/TrollStoreLite.app', emb)
+    shutil.copy2(ROOT+'/Embedded/TrollStoreLiteIcon.png', os.path.join(appdir,'TrollStoreLiteIcon.png'))
+    print('branding + embedded TrollStoreLite applied')
+    # embed frameworks (remove headers)
+    fwdst=os.path.join(appdir,'Frameworks'); os.makedirs(fwdst, exist_ok=True)
+    for fw in ['DarkSword','Terminus','ClearSword','weightBufs','kfd','dmaFail','momentarius','multicast_bytecopy','Titan','badRecovery']:
+        s=os.path.join(PROD, fw+'.framework'); d=os.path.join(fwdst, fw+'.framework')
+        if os.path.exists(d): shutil.rmtree(d)
+        shutil.copytree(s,d)
+        h=os.path.join(d,'Headers')
+        if os.path.exists(h): shutil.rmtree(h)
+    for lib in ['libchoma.dylib','libjailbreak.dylib','libxpf.dylib']:
+        shutil.copy2(os.path.join(ROOT,'BaseBin/.build',lib), os.path.join(appdir,lib))
+    # carry over compiled assets/extra resources from the working Zenmine build
+    oldapp='/home/superbot/work/out/Products/Zenmine.app'
+    for rel in ['Assets.car','zenmine-ssh.tar','Base.lproj/LaunchScreen.storyboardc','Frameworks/weightBufs.framework/model_tmp.hwx','Frameworks/Titan.framework/Frameworks/libjailbreak.dylib','Frameworks/momentarius.framework/Frameworks/libjailbreak.dylib']:
+        srcf=os.path.join(oldapp,rel); dstf=os.path.join(appdir,rel)
+        if os.path.isdir(srcf):
+            if os.path.exists(dstf): shutil.rmtree(dstf)
+            shutil.copytree(srcf,dstf)
+        elif os.path.exists(srcf):
+            os.makedirs(os.path.dirname(dstf),exist_ok=True)
+            shutil.copy2(srcf,dstf)
+
+
+    print('app bundle ready')
+
+def copy_assets(assets, appdir):
+    # flatten imagesets: copy files as name[@2x][@3x].ext
+    for root,dirs,files in os.walk(assets):
+        if root.endswith('.imageset'):
+            nm=os.path.basename(root)[:-len('.imageset')]
+            cj=os.path.join(root,'Contents.json')
+            scales={}
+            if os.path.exists(cj):
+                try:
+                    d=json.load(open(cj))
+                    for im in d.get('images',[]):
+                        fn=im.get('filename'); sc=im.get('scale','1x')
+                        if fn: scales[fn]=sc
+                except Exception: pass
+            for f in files:
+                if f=='Contents.json': continue
+                ext=os.path.splitext(f)[1]
+                sc=scales.get(f,'1x')
+                suffix='' if sc=='1x' else '@'+sc
+                shutil.copy2(os.path.join(root,f), os.path.join(appdir, nm+suffix+ext))
+    # app icons: copy to root
+    icdir=os.path.join(assets,'AppIcon_Purple.appiconset')
+    if os.path.isdir(icdir):
+        for f in os.listdir(icdir):
+            if f.endswith('.png'):
+                shutil.copy2(os.path.join(icdir,f), os.path.join(appdir, f))
+
+
+def package_ipa():
+    appdir=os.path.join(PROD,'TrollTerminus.app')
+    dist=os.path.join(ROOT,'dist'); os.makedirs(dist,exist_ok=True)
+    ipa=os.path.join(dist,'TrollTerminus-unsigned.ipa')
+    if os.path.exists(ipa): os.remove(ipa)
+    with zipfile.ZipFile(ipa,'w',zipfile.ZIP_DEFLATED,compresslevel=6) as z:
+        for root,dirs,files in os.walk(appdir):
+            for f in sorted(files):
+                full=os.path.join(root,f)
+                arc='Payload/TrollTerminus.app/'+os.path.relpath(full,appdir)
+                z.write(full,arc)
+            if not files and not dirs:
+                pass
+    h=hashlib.sha256(open(ipa,'rb').read()).hexdigest()
+    open(ipa+'.sha256','w').write(h+'  TrollTerminus-unsigned.ipa\n')
+    ws='/space/spaces/sp_mya3jsgkmgsiuy/work'
+    if os.path.isdir(ws):
+        shutil.copy2(ipa, os.path.join(ws,'TrollTerminus-unsigned.ipa'))
+        shutil.copy2(ipa+'.sha256', os.path.join(ws,'TrollTerminus-unsigned.ipa.sha256'))
+    print('IPA', ipa, os.path.getsize(ipa), h)
+
+if __name__=='__main__':
+    build_app()
+    package_ipa()
