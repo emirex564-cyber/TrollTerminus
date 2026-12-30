@@ -19,6 +19,11 @@ Built on Zenmine / Dopamine, rebranded as TrollTerminus, with a fused TrollStore
 - **English only**: the app ships only `en.lproj` and every UI string is English.
 - Profile: `iPhone12,1-24B156.json` + kernelcache/sptm/txm (24B156), check with `scripts/verify_profiles.py`.
 
+## What changed in v1.3.4
+
+- **Repacked with explicit directory entries (Info-ZIP `zip -r`)** — every folder (`Payload/`, `Payload/TrollTerminus.app/`, `Frameworks/`, …) is now its own entry in the archive, exactly like an Xcode-exported IPA. This fixes **eSign refusing the IPA with "Unzip Failed"**: eSign's unzipper (SSZipArchive) needs those directory entries, which Python's `zipfile` never wrote.
+- `scripts/build_cloud.py` now packages with `zip -r -6` instead of Python `zipfile`. The archive has 171 entries (150 files + 21 folders) and passes Info-ZIP `unzip -t` and minizip with 0 errors.
+
 ## What changed in v1.3.3
 
 - **Dropped the `jb.pmap_cs.custom_trust` entitlement everywhere** (app, root helper, installed-app entitlement stamp, Entitlement Manager preset). On iOS 27 AMFI SIGKILLs ad-hoc apps carrying that non-platform entitlement before `main()` runs (measured on iPhone 11 / iOS 27: with the stamp → `Killed: 9`, without it → runs). With CS_ADHOC still set, the app binary now passes the exec gate cleanly.

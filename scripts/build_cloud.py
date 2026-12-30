@@ -192,8 +192,8 @@ def build_app():
       'CFBundleName':'TrollTerminus Installer',
       'CFBundleLocalizations':['en'],
       'CFBundlePackageType':'APPL',
-      'CFBundleShortVersionString':'1.3.3',
-      'CFBundleVersion':'7',
+      'CFBundleShortVersionString':'1.3.4',
+      'CFBundleVersion':'8',
       'LSRequiresIPhoneOS':True,
       'MinimumOSVersion':'15.0',
       'UIDeviceFamily':[1,2],
@@ -327,14 +327,16 @@ def package_ipa():
     dist=os.path.join(ROOT,'dist'); os.makedirs(dist,exist_ok=True)
     ipa=os.path.join(dist,'TrollTerminus-unsigned.ipa')
     if os.path.exists(ipa): os.remove(ipa)
-    with zipfile.ZipFile(ipa,'w',zipfile.ZIP_DEFLATED,compresslevel=6) as z:
-        for root,dirs,files in os.walk(appdir):
-            for f in sorted(files):
-                full=os.path.join(root,f)
-                arc='Payload/TrollTerminus.app/'+os.path.relpath(full,appdir)
-                z.write(full,arc)
-            if not files and not dirs:
-                pass
+    # Repack with Info-ZIP (zip -r) so the archive carries explicit directory
+    # entries (Payload/, Payload/TrollTerminus.app/, ...) and the exact layout
+    # of an Xcode-exported IPA - eSign refuses archives without them.
+    stage=os.path.join(dist,'_stage')
+    if os.path.exists(stage): shutil.rmtree(stage)
+    os.makedirs(os.path.join(stage,'Payload'))
+    shutil.copytree(appdir, os.path.join(stage,'Payload','TrollTerminus.app'), symlinks=True)
+    zipbin=shutil.which('zip') or '/home/superbot/opt/usr/bin/zip'
+    subprocess.run([zipbin,'-r','-6','-q',ipa,'Payload'], cwd=stage, check=True)
+    shutil.rmtree(stage)
     h=hashlib.sha256(open(ipa,'rb').read()).hexdigest()
     open(ipa+'.sha256','w').write(h+'  TrollTerminus-unsigned.ipa\n')
     ws='/space/spaces/sp_mya3jsgkmgsiuy/work'
