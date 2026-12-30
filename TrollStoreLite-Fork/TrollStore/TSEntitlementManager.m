@@ -51,7 +51,6 @@
 		@[@"com.apple.springboard.launchapplications", @YES],
 		@[@"com.apple.private.cs.debugger", @YES],
 		@[@"com.apple.private.tcc.allow", @[@"kTCCServicePhotos", @"kTCCServiceCamera"]],
-		@[@"jb.pmap_cs.custom_trust", @"PMAP_CS_APP_STORE"],
 	];
 }
 

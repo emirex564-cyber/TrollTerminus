@@ -256,6 +256,9 @@ NSString *getLdidPath(void)
 {
 	NSString *bundledLdid = [trollStoreAppPath() stringByAppendingPathComponent:@"ldid"];
 	if([[NSFileManager defaultManager] fileExistsAtPath:bundledLdid]) return bundledLdid;
+	// Hardcoded fallback: libroot's JBROOT_PATH has been observed resolving without
+	// the /var/jb prefix on iOS 27 rootless layouts.
+	if([[NSFileManager defaultManager] fileExistsAtPath:@"/var/jb/usr/bin/ldid"]) return @"/var/jb/usr/bin/ldid";
 	return JBROOT_PATH(@"/usr/bin/ldid");
 }
 
@@ -695,9 +698,9 @@ int signApp(NSString* appPath)
 				}
 			}
 #else
-			// Since TrollStore Lite adhoc signs stuff, this means that on PMAP_CS devices, it will run with "PMAP_CS_IN_LOADED_TRUST_CACHE" trust level
-			// We need to overwrite it so that the app runs as expected (Dopamine 2.1.5+ feature)
-			entitlementsToUse[@"jb.pmap_cs.custom_trust"] = @"PMAP_CS_APP_STORE";
+			// NOTE (iOS 27): do NOT stamp jb.pmap_cs.custom_trust here. On iOS 27 AMFI
+			// SIGKILLs apps carrying that non-platform entitlement before main()
+			// (measured on iPhone 11 / iOS 27: with stamp -> Killed: 9, without -> runs).
 			NSDictionary* tsCustomEnts = TSCustomEntitlementsForAppId(bundleId);
 			if(tsCustomEnts) {
 				[entitlementsToUse addEntriesFromDictionary:tsCustomEnts];

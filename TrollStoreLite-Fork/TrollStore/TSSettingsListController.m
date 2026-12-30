@@ -1,629 +1,383 @@
 #import "TSSettingsListController.h"
-#import <TSUtil.h>
-#import <Preferences/PSSpecifier.h>
-#import <Preferences/PSListItemsController.h>
-#import <TSPresentationDelegate.h>
-#import "TSInstallationController.h"
-#import "TSSettingsAdvancedListController.h"
-#import "TSDonateListController.h"
+#import "TSUtil.h"
+#import "TSPresentationDelegate.h"
 
-@interface NSUserDefaults (Private)
-- (instancetype)_initWithSuiteName:(NSString *)suiteName container:(NSURL *)container;
-@end
 extern NSUserDefaults* trollStoreUserDefaults(void);
 
+typedef NS_ENUM(NSInteger, TSSettingsSection) {
+	TSSettingsSectionUtilities = 0,
+	TSSettingsSectionSecurity,
+	TSSettingsSectionAdvanced,
+	TSSettingsSectionAbout,
+	TSSettingsSectionCount
+};
+
 @implementation TSSettingsListController
+{
+	UITableView* _tableView;
+}
+
+#pragma mark - Preferences
+
+- (BOOL)urlSchemeEnabled
+{
+	return [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleURLTypes"] != nil;
+}
+
+- (NSInteger)installAlertConfiguration
+{
+	NSNumber* v = [trollStoreUserDefaults() objectForKey:@"installAlertConfiguration"];
+	return v ? v.integerValue : 0;
+}
+
+- (void)setInstallAlertConfiguration:(NSInteger)value
+{
+	[trollStoreUserDefaults() setObject:@(value) forKey:@"installAlertConfiguration"];
+}
+
+- (NSInteger)installationMethod
+{
+	NSNumber* v = [trollStoreUserDefaults() objectForKey:@"installationMethod"];
+	return v ? v.integerValue : 1;
+}
+
+- (void)setInstallationMethod:(NSInteger)value
+{
+	[trollStoreUserDefaults() setObject:@(value) forKey:@"installationMethod"];
+}
+
+- (NSInteger)uninstallationMethod
+{
+	NSNumber* v = [trollStoreUserDefaults() objectForKey:@"uninstallationMethod"];
+	return v ? v.integerValue : 0;
+}
+
+- (void)setUninstallationMethod:(NSInteger)value
+{
+	[trollStoreUserDefaults() setObject:@(value) forKey:@"uninstallationMethod"];
+}
+
+- (NSArray<NSString*>*)installAlertNames
+{
+	return @[@"Always (Recommended)", @"Only on Remote URL Installs", @"Never (Not Recommended)"];
+}
+
+- (NSArray<NSString*>*)methodNames
+{
+	return @[@"installd", @"Custom"];
+}
+
+#pragma mark - View lifecycle
+
+- (void)loadView
+{
+	_tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
+	_tableView.dataSource = self;
+	_tableView.delegate = self;
+	_tableView.rowHeight = UITableViewAutomaticDimension;
+	_tableView.estimatedRowHeight = 48.0;
+	self.view = _tableView;
+}
 
 - (void)viewDidLoad
 {
 	[super viewDidLoad];
-	[[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(reloadSpecifiers) name:UIApplicationWillEnterForegroundNotification object:nil];
-	[[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(reloadSpecifiers) name:@"TrollStoreReloadSettingsNotification" object:nil];
-
-#ifndef TROLLSTORE_LITE
-	fetchLatestTrollStoreVersion(^(NSString* latestVersion)
-	{
-		NSString* currentVersion = [self getTrollStoreVersion];
-		NSComparisonResult result = [currentVersion compare:latestVersion options:NSNumericSearch];
-		if(result == NSOrderedAscending)
-		{
-			_newerVersion = latestVersion;
-			dispatch_async(dispatch_get_main_queue(), ^
-			{
-				[self reloadSpecifiers];
-			});
-		}
-	});
-
-	//if (@available(iOS 16, *)) {} else {
-		fetchLatestLdidVersion(^(NSString* latestVersion)
-		{
-			NSString* ldidVersionPath = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"ldid.version"];
-			NSString* ldidVersion = nil;
-			NSData* ldidVersionData = [NSData dataWithContentsOfFile:ldidVersionPath];
-			if(ldidVersionData)
-			{
-				ldidVersion = [[NSString alloc] initWithData:ldidVersionData encoding:NSUTF8StringEncoding];
-			}
-			
-			if(![latestVersion isEqualToString:ldidVersion])
-			{
-				_newerLdidVersion = latestVersion;
-				dispatch_async(dispatch_get_main_queue(), ^
-				{
-					[self reloadSpecifiers];
-				});
-			}
-		});
-	//}
-
-	if (@available(iOS 16, *))
-	{
-		_devModeEnabled = spawnRoot(rootHelperPath(), @[@"check-dev-mode"], nil, nil) == 0;
-	}
-	else
-	{
-		_devModeEnabled = YES;
-	}
-#endif
-	[self reloadSpecifiers];
+	self.title = @"Settings";
+	[[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(reloadSettings) name:UIApplicationWillEnterForegroundNotification object:nil];
+	[[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(reloadSettings) name:@"TrollStoreReloadSettingsNotification" object:nil];
 }
 
-- (NSMutableArray*)specifiers
+- (void)viewWillAppear:(BOOL)animated
 {
-	if(!_specifiers)
+	[super viewWillAppear:animated];
+	[self reloadSettings];
+}
+
+- (void)reloadSettings
+{
+	dispatch_async(dispatch_get_main_queue(), ^
 	{
-		_specifiers = [NSMutableArray new];
+		[_tableView reloadData];
+	});
+}
 
-#ifndef TROLLSTORE_LITE
-		if(_newerVersion)
-		{
-			PSSpecifier* updateTrollStoreGroupSpecifier = [PSSpecifier emptyGroupSpecifier];
-			updateTrollStoreGroupSpecifier.name = @"Update Available";
-			[_specifiers addObject:updateTrollStoreGroupSpecifier];
+#pragma mark - Table view data source
 
-			PSSpecifier* updateTrollStoreSpecifier = [PSSpecifier preferenceSpecifierNamed:[NSString stringWithFormat:@"Update TrollStore to %@", _newerVersion]
-										target:self
-										set:nil
-										get:nil
-										detail:nil
-										cell:PSButtonCell
-										edit:nil];
-			updateTrollStoreSpecifier.identifier = @"updateTrollStore";
-			[updateTrollStoreSpecifier setProperty:@YES forKey:@"enabled"];
-			updateTrollStoreSpecifier.buttonAction = @selector(updateTrollStorePressed);
-			[_specifiers addObject:updateTrollStoreSpecifier];
-		}
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView
+{
+	return TSSettingsSectionCount;
+}
 
-		if(!_devModeEnabled)
-		{
-			PSSpecifier* enableDevModeGroupSpecifier = [PSSpecifier emptyGroupSpecifier];
-			enableDevModeGroupSpecifier.name = @"Developer Mode";
-			[enableDevModeGroupSpecifier setProperty:@"Some apps require developer mode enabled to launch. This requires a reboot to take effect." forKey:@"footerText"];
-			[_specifiers addObject:enableDevModeGroupSpecifier];
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
+{
+	if(section == TSSettingsSectionUtilities)
+	{
+		return trollStoreInactiveInstalledAppBundlePaths().count > 0 ? 4 : 3;
+	}
+	if(section == TSSettingsSectionSecurity) return 2;
+	if(section == TSSettingsSectionAdvanced) return 2;
+	if(section == TSSettingsSectionAbout) return 1;
+	return 0;
+}
 
-			PSSpecifier* enableDevModeSpecifier = [PSSpecifier preferenceSpecifierNamed:@"Enable Developer Mode"
-										target:self
-										set:nil
-										get:nil
-										detail:nil
-										cell:PSButtonCell
-										edit:nil];
-			enableDevModeSpecifier.identifier = @"enableDevMode";
-			[enableDevModeSpecifier setProperty:@YES forKey:@"enabled"];
-			enableDevModeSpecifier.buttonAction = @selector(enableDevModePressed);
-			[_specifiers addObject:enableDevModeSpecifier];
-		}
-#endif
+- (NSString*)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section
+{
+	switch(section)
+	{
+		case TSSettingsSectionUtilities: return @"Utilities";
+		case TSSettingsSectionSecurity: return @"Security";
+		case TSSettingsSectionAdvanced: return @"Advanced";
+		default: return nil;
+	}
+}
 
-		PSSpecifier* utilitiesGroupSpecifier = [PSSpecifier emptyGroupSpecifier];
-		utilitiesGroupSpecifier.name = @"Utilities";
-
-		NSString *utilitiesDescription = @"";
-#ifdef TROLLSTORE_LITE
+- (NSString*)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section
+{
+	if(section == TSSettingsSectionUtilities)
+	{
+		NSString* desc = @"";
 		if (shouldRegisterAsUserByDefault()) {
-			utilitiesDescription = @"Apps will be registered as User by default since AppSync Unified is installed.\n\n";
+			desc = @"Apps will be registered as User by default since AppSync Unified is installed.\n\n";
+		} else {
+			desc = @"Apps will be registered as System by default since AppSync Unified is not installed. When apps lose their System registration and stop working, press \"Refresh App Registrations\" here to fix them.\n\n";
 		}
-		else {
-			utilitiesDescription = @"Apps will be registered as System by default since AppSync Unified is not installed. When apps loose their System registration and stop working, press \"Refresh App Registrations\" here to fix them.\n\n";
-		}
-#endif
-		utilitiesDescription = [utilitiesDescription stringByAppendingString:@"If an app does not immediately appear after installation, respring here and it should appear afterwards."];
+		return [desc stringByAppendingString:@"If an app does not immediately appear after installation, respring here and it should appear afterwards."];
+	}
+	if(section == TSSettingsSectionSecurity)
+	{
+		return @"The URL Scheme, when enabled, will allow apps and websites to trigger TrollStore installations through the apple-magnifier://install?url=<IPA_URL> URL scheme and enable JIT through the apple-magnifier://enable-jit?bundle-id=<BUNDLE_ID> URL scheme.";
+	}
+	if(section == TSSettingsSectionAbout)
+	{
+		return [NSString stringWithFormat:@"%@ %@\n\n© 2022-2026 Lars Fröder (opa334)\n\nTrollStore is NOT for piracy!\n\nCredits:\nGoogle TAG, @alfiecg_dev: CoreTrust bug\n@lunotech11, @SerenaKit, @tylinux, @TheRealClarity, @dhinakg, @khanhduytran0: Various contributions\n@ProcursusTeam: uicache, ldid\n@cstar_ow: uicache\n@saurik: ldid", APP_NAME, [self trollStoreVersion]];
+	}
+	return nil;
+}
 
-		[utilitiesGroupSpecifier setProperty:utilitiesDescription forKey:@"footerText"];
-		[_specifiers addObject:utilitiesGroupSpecifier];
+- (NSString*)trollStoreVersion
+{
+	return [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"2.1.1";
+}
 
-		PSSpecifier* respringButtonSpecifier = [PSSpecifier preferenceSpecifierNamed:@"Respring"
-											target:self
-											set:nil
-											get:nil
-											detail:nil
-											cell:PSButtonCell
-											edit:nil];
-		 respringButtonSpecifier.identifier = @"respring";
-		[respringButtonSpecifier setProperty:@YES forKey:@"enabled"];
-		respringButtonSpecifier.buttonAction = @selector(respringButtonPressed);
+- (UITableViewCell*)basicCellWithTitle:(NSString*)title value:(NSString*)value accessory:(UITableViewCellAccessoryType)accessory
+{
+	UITableViewCell* cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
+	cell.textLabel.text = title;
+	cell.detailTextLabel.text = value;
+	cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+	cell.accessoryType = accessory;
+	return cell;
+}
 
-		[_specifiers addObject:respringButtonSpecifier];
-
-		PSSpecifier* refreshAppRegistrationsSpecifier = [PSSpecifier preferenceSpecifierNamed:@"Refresh App Registrations"
-											target:self
-											set:nil
-											get:nil
-											detail:nil
-											cell:PSButtonCell
-											edit:nil];
-		refreshAppRegistrationsSpecifier.identifier = @"refreshAppRegistrations";
-		[refreshAppRegistrationsSpecifier setProperty:@YES forKey:@"enabled"];
-		refreshAppRegistrationsSpecifier.buttonAction = @selector(refreshAppRegistrationsPressed);
-
-		[_specifiers addObject:refreshAppRegistrationsSpecifier];
-
-		PSSpecifier* rebuildIconCacheSpecifier = [PSSpecifier preferenceSpecifierNamed:@"Rebuild Icon Cache"
-											target:self
-											set:nil
-											get:nil
-											detail:nil
-											cell:PSButtonCell
-											edit:nil];
-		 rebuildIconCacheSpecifier.identifier = @"uicache";
-		[rebuildIconCacheSpecifier setProperty:@YES forKey:@"enabled"];
-		rebuildIconCacheSpecifier.buttonAction = @selector(rebuildIconCachePressed);
-
-		[_specifiers addObject:rebuildIconCacheSpecifier];
-
-		NSArray *inactiveBundlePaths = trollStoreInactiveInstalledAppBundlePaths();
-		if (inactiveBundlePaths.count > 0) {
-			PSSpecifier* transferAppsSpecifier = [PSSpecifier preferenceSpecifierNamed:[NSString stringWithFormat:@"Transfer %zu "OTHER_APP_NAME@" %@", inactiveBundlePaths.count, inactiveBundlePaths.count > 1 ? @"Apps" : @"App"]
-											target:self
-											set:nil
-											get:nil
-											detail:nil
-											cell:PSButtonCell
-											edit:nil];
-			transferAppsSpecifier.identifier = @"transferApps";
-			[transferAppsSpecifier setProperty:@YES forKey:@"enabled"];
-			transferAppsSpecifier.buttonAction = @selector(transferAppsPressed);
-
-			[_specifiers addObject:transferAppsSpecifier];
-		}
-
-#ifndef TROLLSTORE_LITE
-		//if (@available(iOS 16, *)) { } else {
-			NSString* ldidPath = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"ldid"];
-			NSString* ldidVersionPath = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"ldid.version"];
-			BOOL ldidInstalled = [[NSFileManager defaultManager] fileExistsAtPath:ldidPath];
-
-			NSString* ldidVersion = nil;
-			NSData* ldidVersionData = [NSData dataWithContentsOfFile:ldidVersionPath];
-			if(ldidVersionData)
-			{
-				ldidVersion = [[NSString alloc] initWithData:ldidVersionData encoding:NSUTF8StringEncoding];
-			}
-
-			PSSpecifier* signingGroupSpecifier = [PSSpecifier emptyGroupSpecifier];
-			signingGroupSpecifier.name = @"Signing";
-
-			if(ldidInstalled)
-			{
-				[signingGroupSpecifier setProperty:@"ldid is installed and allows TrollStore to install unsigned IPA files." forKey:@"footerText"];
-			}
-			else
-			{
-				[signingGroupSpecifier setProperty:@"In order for TrollStore to be able to install unsigned IPAs, ldid has to be installed using this button. It can't be directly included in TrollStore because of licensing issues." forKey:@"footerText"];
-			}
-
-			[_specifiers addObject:signingGroupSpecifier];
-
-			if(ldidInstalled)
-			{
-				NSString* installedTitle = @"ldid: Installed";
-				if(ldidVersion)
-				{
-					installedTitle = [NSString stringWithFormat:@"%@ (%@)", installedTitle, ldidVersion];
-				}
-
-				PSSpecifier* ldidInstalledSpecifier = [PSSpecifier preferenceSpecifierNamed:installedTitle
-												target:self
-												set:nil
-												get:nil
-												detail:nil
-												cell:PSStaticTextCell
-												edit:nil];
-				[ldidInstalledSpecifier setProperty:@NO forKey:@"enabled"];
-				ldidInstalledSpecifier.identifier = @"ldidInstalled";
-				[_specifiers addObject:ldidInstalledSpecifier];
-
-				if(_newerLdidVersion && ![_newerLdidVersion isEqualToString:ldidVersion])
-				{
-					NSString* updateTitle = [NSString stringWithFormat:@"Update to %@", _newerLdidVersion];
-					PSSpecifier* ldidUpdateSpecifier = [PSSpecifier preferenceSpecifierNamed:updateTitle
-												target:self
-												set:nil
-												get:nil
-												detail:nil
-												cell:PSButtonCell
-												edit:nil];
-					ldidUpdateSpecifier.identifier = @"updateLdid";
-					[ldidUpdateSpecifier setProperty:@YES forKey:@"enabled"];
-					ldidUpdateSpecifier.buttonAction = @selector(installOrUpdateLdidPressed);
-					[_specifiers addObject:ldidUpdateSpecifier];
-				}
-			}
-			else
-			{
-				PSSpecifier* installLdidSpecifier = [PSSpecifier preferenceSpecifierNamed:@"Install ldid"
-												target:self
-												set:nil
-												get:nil
-												detail:nil
-												cell:PSButtonCell
-												edit:nil];
-				installLdidSpecifier.identifier = @"installLdid";
-				[installLdidSpecifier setProperty:@YES forKey:@"enabled"];
-				installLdidSpecifier.buttonAction = @selector(installOrUpdateLdidPressed);
-				[_specifiers addObject:installLdidSpecifier];
-			}
-		//}
-
-		PSSpecifier* persistenceGroupSpecifier = [PSSpecifier emptyGroupSpecifier];
-		persistenceGroupSpecifier.name = @"Persistence";
-		[_specifiers addObject:persistenceGroupSpecifier];
-
-		if([[NSFileManager defaultManager] fileExistsAtPath:@"/Applications/TrollStorePersistenceHelper.app"])
+- (UITableViewCell*)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
+{
+	UITableViewCell* cell = nil;
+	if(indexPath.section == TSSettingsSectionUtilities)
+	{
+		NSArray* titles = @[@"Respring", @"Refresh App Registrations", @"Rebuild Icon Cache"];
+		if(indexPath.row < titles.count)
 		{
-			[persistenceGroupSpecifier setProperty:@"When iOS rebuilds the icon cache, all TrollStore apps including TrollStore itself will be reverted to \"User\" state and either disappear or no longer launch. If that happens, you can use the TrollHelper app on the home screen to refresh the app registrations, which will make them work again." forKey:@"footerText"];
-			PSSpecifier* installedPersistenceHelperSpecifier = [PSSpecifier preferenceSpecifierNamed:@"Helper Installed as Standalone App"
-											target:self
-											set:nil
-											get:nil
-											detail:nil
-											cell:PSStaticTextCell
-											edit:nil];
-			[installedPersistenceHelperSpecifier setProperty:@NO forKey:@"enabled"];
-			installedPersistenceHelperSpecifier.identifier = @"persistenceHelperInstalled";
-			[_specifiers addObject:installedPersistenceHelperSpecifier];
+			cell = [self basicCellWithTitle:titles[indexPath.row] value:nil accessory:UITableViewCellAccessoryNone];
 		}
 		else
 		{
-			LSApplicationProxy* persistenceApp = findPersistenceHelperApp(PERSISTENCE_HELPER_TYPE_ALL);
-			if(persistenceApp)
-			{
-				NSString* appName = [persistenceApp localizedName];
-
-				[persistenceGroupSpecifier setProperty:[NSString stringWithFormat:@"When iOS rebuilds the icon cache, all TrollStore apps including TrollStore itself will be reverted to \"User\" state and either disappear or no longer launch. If that happens, you can use the persistence helper installed into %@ to refresh the app registrations, which will make them work again.", appName] forKey:@"footerText"];
-				PSSpecifier* installedPersistenceHelperSpecifier = [PSSpecifier preferenceSpecifierNamed:[NSString stringWithFormat:@"Helper Installed into %@", appName]
-												target:self
-												set:nil
-												get:nil
-												detail:nil
-												cell:PSStaticTextCell
-												edit:nil];
-				[installedPersistenceHelperSpecifier setProperty:@NO forKey:@"enabled"];
-				installedPersistenceHelperSpecifier.identifier = @"persistenceHelperInstalled";
-				[_specifiers addObject:installedPersistenceHelperSpecifier];
-
-				PSSpecifier* uninstallPersistenceHelperSpecifier = [PSSpecifier preferenceSpecifierNamed:@"Uninstall Persistence Helper"
-												target:self
-												set:nil
-												get:nil
-												detail:nil
-												cell:PSButtonCell
-												edit:nil];
-
-				uninstallPersistenceHelperSpecifier.identifier = @"uninstallPersistenceHelper";
-				[uninstallPersistenceHelperSpecifier setProperty:@YES forKey:@"enabled"];
-				[uninstallPersistenceHelperSpecifier setProperty:NSClassFromString(@"PSDeleteButtonCell") forKey:@"cellClass"];
-				uninstallPersistenceHelperSpecifier.buttonAction = @selector(uninstallPersistenceHelperPressed);
-				[_specifiers addObject:uninstallPersistenceHelperSpecifier];
-			}
-			else
-			{
-				[persistenceGroupSpecifier setProperty:@"When iOS rebuilds the icon cache, all TrollStore apps including TrollStore itself will be reverted to \"User\" state and either disappear or no longer launch. The only way to have persistence in a rootless environment is to replace a system application, here you can select a system app to replace with a persistence helper that can be used to refresh the registrations of all TrollStore related apps in case they disappear or no longer launch." forKey:@"footerText"];
-
-				_installPersistenceHelperSpecifier = [PSSpecifier preferenceSpecifierNamed:@"Install Persistence Helper"
-												target:self
-												set:nil
-												get:nil
-												detail:nil
-												cell:PSButtonCell
-												edit:nil];
-				_installPersistenceHelperSpecifier.identifier = @"installPersistenceHelper";
-				[_installPersistenceHelperSpecifier setProperty:@YES forKey:@"enabled"];
-				_installPersistenceHelperSpecifier.buttonAction = @selector(installPersistenceHelperPressed);
-				[_specifiers addObject:_installPersistenceHelperSpecifier];
-			}
+			NSUInteger count = trollStoreInactiveInstalledAppBundlePaths().count;
+			NSString* title = [NSString stringWithFormat:@"Transfer %zu %@ %@", count, OTHER_APP_NAME, count > 1 ? @"Apps" : @"App"];
+			cell = [self basicCellWithTitle:title value:nil accessory:UITableViewCellAccessoryNone];
 		}
-#endif
-
-		PSSpecifier* installationSettingsGroupSpecifier = [PSSpecifier emptyGroupSpecifier];
-		installationSettingsGroupSpecifier.name = @"Security";
-		[installationSettingsGroupSpecifier setProperty:@"The URL Scheme, when enabled, will allow apps and websites to trigger TrollStore installations through the apple-magnifier://install?url=<IPA_URL> URL scheme and enable JIT through the apple-magnifier://enable-jit?bundle-id=<BUNDLE_ID> URL scheme." forKey:@"footerText"];
-
-		[_specifiers addObject:installationSettingsGroupSpecifier];
-
-		PSSpecifier* URLSchemeToggle = [PSSpecifier preferenceSpecifierNamed:@"URL Scheme Enabled"
-										target:self
-										set:@selector(setURLSchemeEnabled:forSpecifier:)
-										get:@selector(getURLSchemeEnabledForSpecifier:)
-										detail:nil
-										cell:PSSwitchCell
-										edit:nil];
-
-		[_specifiers addObject:URLSchemeToggle];
-
-		PSSpecifier* installAlertConfigurationSpecifier = [PSSpecifier preferenceSpecifierNamed:@"Show Install Confirmation Alert"
-										target:self
-										set:@selector(setPreferenceValue:specifier:)
-										get:@selector(readPreferenceValue:)
-										detail:nil
-										cell:PSLinkListCell
-										edit:nil];
-
-		installAlertConfigurationSpecifier.detailControllerClass = [PSListItemsController class];
-		[installAlertConfigurationSpecifier setProperty:@"installationConfirmationValues" forKey:@"valuesDataSource"];
-        [installAlertConfigurationSpecifier setProperty:@"installationConfirmationNames" forKey:@"titlesDataSource"];
-		[installAlertConfigurationSpecifier setProperty:APP_ID forKey:@"defaults"];
-		[installAlertConfigurationSpecifier setProperty:@"installAlertConfiguration" forKey:@"key"];
-        [installAlertConfigurationSpecifier setProperty:@0 forKey:@"default"];
-
-		[_specifiers addObject:installAlertConfigurationSpecifier];
-
-		PSSpecifier* otherGroupSpecifier = [PSSpecifier emptyGroupSpecifier];
-		[otherGroupSpecifier setProperty:[NSString stringWithFormat:@"%@ %@\n\n© 2022-2026 Lars Fröder (opa334)\n\nTrollStore is NOT for piracy!\n\nCredits:\nGoogle TAG, @alfiecg_dev: CoreTrust bug\n@lunotech11, @SerenaKit, @tylinux, @TheRealClarity, @dhinakg, @khanhduytran0: Various contributions\n@ProcursusTeam: uicache, ldid\n@cstar_ow: uicache\n@saurik: ldid", APP_NAME, [self getTrollStoreVersion]] forKey:@"footerText"];
-		[_specifiers addObject:otherGroupSpecifier];
-
-		PSSpecifier* advancedLinkSpecifier = [PSSpecifier preferenceSpecifierNamed:@"Advanced"
-										target:self
-										set:nil
-										get:nil
-										detail:nil
-										cell:PSLinkListCell
-										edit:nil];
-		advancedLinkSpecifier.detailControllerClass = [TSSettingsAdvancedListController class];
-		[advancedLinkSpecifier setProperty:@YES forKey:@"enabled"];
-		[_specifiers addObject:advancedLinkSpecifier];
-
-		PSSpecifier* donateSpecifier = [PSSpecifier preferenceSpecifierNamed:@"Donate"
-										target:self
-										set:nil
-										get:nil
-										detail:nil
-										cell:PSLinkListCell
-										edit:nil];
-		donateSpecifier.detailControllerClass = [TSDonateListController class];
-		[donateSpecifier setProperty:@YES forKey:@"enabled"];
-		[_specifiers addObject:donateSpecifier];
-
-#ifndef TROLLSTORE_LITE
-		// Uninstall TrollStore
-		PSSpecifier* uninstallTrollStoreSpecifier = [PSSpecifier preferenceSpecifierNamed:@"Uninstall TrollStore"
-										target:self
-										set:nil
-										get:nil
-										detail:nil
-										cell:PSButtonCell
-										edit:nil];
-		uninstallTrollStoreSpecifier.identifier = @"uninstallTrollStore";
-		[uninstallTrollStoreSpecifier setProperty:@YES forKey:@"enabled"];
-		[uninstallTrollStoreSpecifier setProperty:NSClassFromString(@"PSDeleteButtonCell") forKey:@"cellClass"];
-		uninstallTrollStoreSpecifier.buttonAction = @selector(uninstallTrollStorePressed);
-		[_specifiers addObject:uninstallTrollStoreSpecifier];
-#endif
-		/*PSSpecifier* doTheDashSpecifier = [PSSpecifier preferenceSpecifierNamed:@"Do the Dash"
-										target:self
-										set:nil
-										get:nil
-										detail:nil
-										cell:PSButtonCell
-										edit:nil];
-		doTheDashSpecifier.identifier = @"doTheDash";
-		[doTheDashSpecifier setProperty:@YES forKey:@"enabled"];
-		uninstallTrollStoreSpecifier.buttonAction = @selector(doTheDashPressed);
-		[_specifiers addObject:doTheDashSpecifier];*/
 	}
-
-	[(UINavigationItem *)self.navigationItem setTitle:@"Settings"];
-	return _specifiers;
-}
-
-- (NSArray*)installationConfirmationValues
-{
-	return @[@0, @1, @2];
-}
-
-- (NSArray*)installationConfirmationNames
-{
-	return @[@"Always (Recommended)", @"Only on Remote URL Installs", @"Never (Not Recommeded)"];
-}
-
-- (void)respringButtonPressed
-{
-	respring();
-}
-
-- (void)installOrUpdateLdidPressed
-{
-	[TSInstallationController installLdid];
-}
-
-- (void)enableDevModePressed
-{
-	int ret = spawnRoot(rootHelperPath(), @[@"arm-dev-mode"], nil, nil);
-
-	if (ret == 0) {
-		UIAlertController* rebootNotification = [UIAlertController alertControllerWithTitle:@"Reboot Required"
-			message:@"After rebooting, select \"Turn On\" to enable developer mode."
-			preferredStyle:UIAlertControllerStyleAlert
-		];
-		UIAlertAction* closeAction = [UIAlertAction actionWithTitle:@"Close" style:UIAlertActionStyleCancel handler:^(UIAlertAction* action)
-		{
-			[self reloadSpecifiers];
-		}];
-		[rebootNotification addAction:closeAction];
-
-		UIAlertAction* rebootAction = [UIAlertAction actionWithTitle:@"Reboot Now" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action)
-		{
-			spawnRoot(rootHelperPath(), @[@"reboot"], nil, nil);
-		}];
-		[rebootNotification addAction:rebootAction];
-
-		[TSPresentationDelegate presentViewController:rebootNotification animated:YES completion:nil];
-	} else {
-		UIAlertController* errorAlert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Error %d", ret] message:@"Failed to enable developer mode." preferredStyle:UIAlertControllerStyleAlert];
-		UIAlertAction* closeAction = [UIAlertAction actionWithTitle:@"Close" style:UIAlertActionStyleDefault handler:nil];
-		[errorAlert addAction:closeAction];
-
-		[TSPresentationDelegate presentViewController:errorAlert animated:YES completion:nil];
-	}
-}
-
-- (void)installPersistenceHelperPressed
-{
-	NSMutableArray* appCandidates = [NSMutableArray new];
-	[[LSApplicationWorkspace defaultWorkspace] enumerateApplicationsOfType:1 block:^(LSApplicationProxy* appProxy)
+	else if(indexPath.section == TSSettingsSectionSecurity)
 	{
-		if(appProxy.installed && !appProxy.restricted)
+		if(indexPath.row == 0)
 		{
-			if([[NSFileManager defaultManager] fileExistsAtPath:[@"/System/Library/AppSignatures" stringByAppendingPathComponent:appProxy.bundleIdentifier]])
-			{
-				NSURL* trollStoreMarkURL = [appProxy.bundleURL.URLByDeletingLastPathComponent URLByAppendingPathComponent:TS_ACTIVE_MARKER];
-				if(![trollStoreMarkURL checkResourceIsReachableAndReturnError:nil])
-				{
-					[appCandidates addObject:appProxy];
-				}
-			}
+			cell = [self basicCellWithTitle:@"URL Scheme Enabled" value:nil accessory:UITableViewCellAccessoryNone];
+			UISwitch* toggle = [[UISwitch alloc] init];
+			toggle.on = [self urlSchemeEnabled];
+			[toggle addTarget:self action:@selector(urlSchemeSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+			cell.accessoryView = toggle;
 		}
-	}];
-
-	UIAlertController* selectAppAlert = [UIAlertController alertControllerWithTitle:@"Select App" message:@"Select a system app to install the TrollStore Persistence Helper into. The normal function of the app will not be available, so it is recommended to pick something useless like the Tips app." preferredStyle:UIAlertControllerStyleActionSheet];
-	for(LSApplicationProxy* appProxy in appCandidates)
-	{
-		UIAlertAction* installAction = [UIAlertAction actionWithTitle:[appProxy localizedName] style:UIAlertActionStyleDefault handler:^(UIAlertAction* action)
+		else
 		{
-			spawnRoot(rootHelperPath(), @[@"install-persistence-helper", appProxy.bundleIdentifier], nil, nil);
-			[self reloadSpecifiers];
-		}];
-
-		[selectAppAlert addAction:installAction];
+			NSArray* names = [self installAlertNames];
+			NSInteger idx = [self installAlertConfiguration];
+			if(idx < 0 || idx >= (NSInteger)names.count) idx = 0;
+			cell = [self basicCellWithTitle:@"Show Install Confirmation Alert" value:names[idx] accessory:UITableViewCellAccessoryDisclosureIndicator];
+		}
 	}
-
-	NSIndexPath* indexPath = [self indexPathForSpecifier:_installPersistenceHelperSpecifier];
-	UITableView* tableView = [self valueForKey:@"_table"];
-	selectAppAlert.popoverPresentationController.sourceView = tableView;
-	selectAppAlert.popoverPresentationController.sourceRect = [tableView rectForRowAtIndexPath:indexPath];
-
-	UIAlertAction* cancelAction = [UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil];
-	[selectAppAlert addAction:cancelAction];
-
-	[TSPresentationDelegate presentViewController:selectAppAlert animated:YES completion:nil];
+	else if(indexPath.section == TSSettingsSectionAdvanced)
+	{
+		NSArray* names = [self methodNames];
+		if(indexPath.row == 0)
+		{
+			cell = [self basicCellWithTitle:@"Installation Method" value:names[[self installationMethod] == 0 ? 0 : 1] accessory:UITableViewCellAccessoryDisclosureIndicator];
+		}
+		else
+		{
+			cell = [self basicCellWithTitle:@"Uninstallation Method" value:names[[self uninstallationMethod] == 1 ? 1 : 0] accessory:UITableViewCellAccessoryDisclosureIndicator];
+		}
+	}
+	else
+	{
+		cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+		cell.textLabel.text = @"TrollStore Lite";
+		cell.textLabel.textColor = [UIColor secondaryLabelColor];
+		cell.selectionStyle = UITableViewCellSelectionStyleNone;
+		cell.textLabel.numberOfLines = 2;
+		cell.textLabel.font = [UIFont systemFontOfSize:13.0];
+		cell.textLabel.text = [NSString stringWithFormat:@"TrollStore Lite %@", [self trollStoreVersion]];
+	}
+	return cell;
 }
 
-- (void)transferAppsPressed
+#pragma mark - Table view delegate
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath
 {
-	UIAlertController *confirmationAlert = [UIAlertController alertControllerWithTitle:@"Transfer Apps" message:[NSString stringWithFormat:@"This option will transfer %zu apps from "OTHER_APP_NAME@" to "APP_NAME@". Continue?", trollStoreInactiveInstalledAppBundlePaths().count] preferredStyle:UIAlertControllerStyleAlert];
-	
-	UIAlertAction* transferAction = [UIAlertAction actionWithTitle:@"Transfer" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action)
+	[tableView deselectRowAtIndexPath:indexPath animated:YES];
+
+	if(indexPath.section == TSSettingsSectionUtilities)
+	{
+		if(indexPath.row == 0)
+		{
+			respring();
+		}
+		else if(indexPath.row == 1)
+		{
+			[self refreshAppRegistrations];
+		}
+		else if(indexPath.row == 2)
+		{
+			[self rebuildIconCache];
+		}
+		else
+		{
+			[self transferApps];
+		}
+	}
+	else if(indexPath.section == TSSettingsSectionSecurity && indexPath.row == 1)
+	{
+		[self chooseInstallAlertConfiguration];
+	}
+	else if(indexPath.section == TSSettingsSectionAdvanced)
+	{
+		[self chooseMethodForRow:indexPath.row];
+	}
+}
+
+#pragma mark - Actions
+
+- (void)refreshAppRegistrations
+{
+	[TSPresentationDelegate startActivity:@"Refreshing"];
+	dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^
+	{
+		spawnRoot(rootHelperPath(), @[@"refresh"], nil, nil);
+		respring();
+		dispatch_async(dispatch_get_main_queue(), ^
+		{
+			[TSPresentationDelegate stopActivityWithCompletion:nil];
+		});
+	});
+}
+
+- (void)rebuildIconCache
+{
+	[TSPresentationDelegate startActivity:@"Rebuilding Icon Cache"];
+	dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^
+	{
+		spawnRoot(rootHelperPath(), @[@"refresh-all"], nil, nil);
+		dispatch_async(dispatch_get_main_queue(), ^
+		{
+			[TSPresentationDelegate stopActivityWithCompletion:nil];
+		});
+	});
+}
+
+- (void)transferApps
+{
+	NSUInteger count = trollStoreInactiveInstalledAppBundlePaths().count;
+	UIAlertController* confirm = [UIAlertController alertControllerWithTitle:@"Transfer Apps" message:[NSString stringWithFormat:@"This option will transfer %zu apps from %@ to %@. Continue?", count, OTHER_APP_NAME, APP_NAME] preferredStyle:UIAlertControllerStyleAlert];
+	[confirm addAction:[UIAlertAction actionWithTitle:@"Transfer" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action)
 	{
 		[TSPresentationDelegate startActivity:@"Transfering"];
 		dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^
 		{
-			NSString *log;
-			int transferRet = spawnRoot(rootHelperPath(), @[@"transfer-apps"], nil, &log);
-
+			NSString* log = nil;
+			int ret = spawnRoot(rootHelperPath(), @[@"transfer-apps"], nil, &log);
 			dispatch_async(dispatch_get_main_queue(), ^
 			{
 				[TSPresentationDelegate stopActivityWithCompletion:^
 				{
-					[self reloadSpecifiers];
-
-					if (transferRet != 0) {
-						NSArray *remainingApps = trollStoreInactiveInstalledAppBundlePaths();
-						UIAlertController *errorAlert = [UIAlertController alertControllerWithTitle:@"Transfer Failed" message:[NSString stringWithFormat:@"Failed to transfer %zu %@", remainingApps.count, remainingApps.count > 1 ? @"apps" : @"app"] preferredStyle:UIAlertControllerStyleAlert];
-
-						UIAlertAction* copyLogAction = [UIAlertAction actionWithTitle:@"Copy Debug Log" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action)
+					[self reloadSettings];
+					if(ret != 0)
+					{
+						UIAlertController* err = [UIAlertController alertControllerWithTitle:@"Transfer Failed" message:[NSString stringWithFormat:@"trollstorehelper returned %d", ret] preferredStyle:UIAlertControllerStyleAlert];
+						[err addAction:[UIAlertAction actionWithTitle:@"Copy Debug Log" style:UIAlertActionStyleDefault handler:^(UIAlertAction* a)
 						{
-							UIPasteboard* pasteboard = [UIPasteboard generalPasteboard];
-							pasteboard.string = log;
-						}];
-						[errorAlert addAction:copyLogAction];
-
-						UIAlertAction* closeAction = [UIAlertAction actionWithTitle:@"Close" style:UIAlertActionStyleDefault handler:nil];
-						[errorAlert addAction:closeAction];
-
-						[TSPresentationDelegate presentViewController:errorAlert animated:YES completion:nil];
+							[UIPasteboard generalPasteboard].string = log ?: @"";
+						}]];
+						[err addAction:[UIAlertAction actionWithTitle:@"Close" style:UIAlertActionStyleCancel handler:nil]];
+						[TSPresentationDelegate presentViewController:err animated:YES completion:nil];
 					}
 				}];
 			});
 		});
-	}];
-	[confirmationAlert addAction:transferAction];
-
-	UIAlertAction* cancelAction = [UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil];
-	[confirmationAlert addAction:cancelAction];
-
-	[TSPresentationDelegate presentViewController:confirmationAlert animated:YES completion:nil];
+	}]];
+	[confirm addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+	[TSPresentationDelegate presentViewController:confirm animated:YES completion:nil];
 }
 
-- (id)getURLSchemeEnabledForSpecifier:(PSSpecifier*)specifier
+- (void)urlSchemeSwitchChanged:(UISwitch*)toggle
 {
-	BOOL URLSchemeActive = (BOOL)[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleURLTypes"];
-	return @(URLSchemeActive);
-}
-
-- (void)setURLSchemeEnabled:(id)value forSpecifier:(PSSpecifier*)specifier
-{
-	NSNumber* newValue = value;
-	NSString* newStateString = [newValue boolValue] ? @"enable" : @"disable";
-	spawnRoot(rootHelperPath(), @[@"url-scheme", newStateString], nil, nil);
-
-	UIAlertController* rebuildNoticeAlert = [UIAlertController alertControllerWithTitle:@"URL Scheme Changed" message:@"In order to properly apply the change of the URL scheme setting, rebuilding the icon cache is needed." preferredStyle:UIAlertControllerStyleAlert];
-	UIAlertAction* rebuildNowAction = [UIAlertAction actionWithTitle:@"Rebuild Now" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action)
+	spawnRoot(rootHelperPath(), @[@"url-scheme", toggle.isOn ? @"enable" : @"disable"], nil, nil);
+	UIAlertController* notice = [UIAlertController alertControllerWithTitle:@"URL Scheme Changed" message:@"In order to properly apply the change of the URL scheme setting, rebuilding the icon cache is needed." preferredStyle:UIAlertControllerStyleAlert];
+	[notice addAction:[UIAlertAction actionWithTitle:@"Rebuild Now" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action)
 	{
-		[self rebuildIconCachePressed];
-	}];
-	[rebuildNoticeAlert addAction:rebuildNowAction];
-
-	UIAlertAction* rebuildLaterAction = [UIAlertAction actionWithTitle:@"Rebuild Later" style:UIAlertActionStyleCancel handler:nil];
-	[rebuildNoticeAlert addAction:rebuildLaterAction];
-
-	[TSPresentationDelegate presentViewController:rebuildNoticeAlert animated:YES completion:nil];
+		[self rebuildIconCache];
+	}]];
+	[notice addAction:[UIAlertAction actionWithTitle:@"Rebuild Later" style:UIAlertActionStyleCancel handler:nil]];
+	[TSPresentationDelegate presentViewController:notice animated:YES completion:nil];
 }
 
-- (void)doTheDashPressed
+- (void)chooseInstallAlertConfiguration
 {
-	spawnRoot(rootHelperPath(), @[@"dash"], nil, nil);
-}
-
-- (void)setPreferenceValue:(NSObject*)value specifier:(PSSpecifier*)specifier
-{
-	NSUserDefaults* tsDefaults = trollStoreUserDefaults();
-	[tsDefaults setObject:value forKey:[specifier propertyForKey:@"key"]];
-}
-
-- (NSObject*)readPreferenceValue:(PSSpecifier*)specifier
-{
-	NSUserDefaults* tsDefaults = trollStoreUserDefaults();
-	NSObject* toReturn = [tsDefaults objectForKey:[specifier propertyForKey:@"key"]];
-	if(!toReturn)
+	NSArray* names = [self installAlertNames];
+	UIAlertController* sheet = [UIAlertController alertControllerWithTitle:@"Show Install Confirmation Alert" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+	NSInteger current = [self installAlertConfiguration];
+	for(NSUInteger i = 0; i < names.count; i++)
 	{
-		toReturn = [specifier propertyForKey:@"default"];
+		[sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%@%@", names[i], ((NSInteger)i == current) ? @"  ✓" : @""] style:UIAlertActionStyleDefault handler:^(UIAlertAction* action)
+		{
+			[self setInstallAlertConfiguration:(NSInteger)i];
+			[self reloadSettings];
+		}]];
 	}
-	return toReturn;
+	[sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+	sheet.popoverPresentationController.sourceView = _tableView;
+	sheet.popoverPresentationController.sourceRect = _tableView.bounds;
+	[TSPresentationDelegate presentViewController:sheet animated:YES completion:nil];
 }
 
-- (NSMutableArray*)argsForUninstallingTrollStore
+- (void)chooseMethodForRow:(NSInteger)row
 {
-	NSMutableArray* args = @[@"uninstall-trollstore"].mutableCopy;
-
-	NSNumber* uninstallationMethodToUseNum = [trollStoreUserDefaults() objectForKey:@"uninstallationMethod"];
-    int uninstallationMethodToUse = uninstallationMethodToUseNum ? uninstallationMethodToUseNum.intValue : 0;
-    if(uninstallationMethodToUse == 1)
-    {
-        [args addObject:@"custom"];
-    }
-
-	return args;
+	NSArray* names = [self methodNames];
+	BOOL isInstall = (row == 0);
+	NSInteger current = isInstall ? [self installationMethod] : [self uninstallationMethod];
+	NSString* title = isInstall ? @"Installation Method" : @"Uninstallation Method";
+	UIAlertController* sheet = [UIAlertController alertControllerWithTitle:title message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+	for(NSUInteger i = 0; i < names.count; i++)
+	{
+		[sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%@%@", names[i], ((NSInteger)i == current) ? @"  ✓" : @""] style:UIAlertActionStyleDefault handler:^(UIAlertAction* action)
+		{
+			if(isInstall) [self setInstallationMethod:(NSInteger)i];
+			else [self setUninstallationMethod:(NSInteger)i];
+			[self reloadSettings];
+		}]];
+	}
+	[sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+	sheet.popoverPresentationController.sourceView = _tableView;
+	sheet.popoverPresentationController.sourceRect = _tableView.bounds;
+	[TSPresentationDelegate presentViewController:sheet animated:YES completion:nil];
 }
 
 @end

@@ -10,7 +10,7 @@ Built on Zenmine / Dopamine, rebranded as TrollTerminus, with a fused TrollStore
 - **Select Store**: Sileo/Zebra are gone; the only store is **TrollStore Lite**.
 - **TrollStore Lite app** is installed to `/var/jb/Applications/TrollStoreLite.app`, registered with `uicache` (System), and cannot be deleted.
 - **TrollStore Lite fork** (source in `TrollStoreLite-Fork/`):
-  - embedded `ldid`, ad-hoc signing with `jb.pmap_cs.custom_trust = PMAP_CS_APP_STORE` → matches the iOS 27 `pmap_cs` trust model for both the app and its root helper;
+  - embedded `ldid`, ad-hoc signing (CS_ADHOC CodeDirectory flag, no non-platform entitlement) → launches on iOS 27.2.1;
   - **Entitlement Manager**: view / add / remove custom entitlements per app, "Apply & Re-sign Now" re-signs the installed binary and refreshes its registry entry;
   - **Install (System)** / **Install as User** install options;
   - installs any IPA (custom container install + LaunchServices registration).
@@ -18,6 +18,14 @@ Built on Zenmine / Dopamine, rebranded as TrollTerminus, with a fused TrollStore
 - **Troll face** icon/brand, green theme. No Dopamine/Zenmine branding left.
 - **English only**: the app ships only `en.lproj` and every UI string is English.
 - Profile: `iPhone12,1-24B156.json` + kernelcache/sptm/txm (24B156), check with `scripts/verify_profiles.py`.
+
+## What changed in v1.3.3
+
+- **Dropped the `jb.pmap_cs.custom_trust` entitlement everywhere** (app, root helper, installed-app entitlement stamp, Entitlement Manager preset). On iOS 27 AMFI SIGKILLs ad-hoc apps carrying that non-platform entitlement before `main()` runs (measured on iPhone 11 / iOS 27: with the stamp → `Killed: 9`, without it → runs). With CS_ADHOC still set, the app binary now passes the exec gate cleanly.
+- **Native UIKit Settings tab** — the TrollStore Lite Settings screen was rebuilt as a plain grouped UITableView (Respring · Refresh App Registrations · Rebuild Icon Cache · Transfer Apps · URL Scheme switch · install confirmation · Installation/Uninstallation Method). `Preferences.framework` is no longer linked at all. This mirrors the iOS 27 fix already applied to the TrollTerminus settings screen.
+- **iOS 26+ LaunchServices registration** — `uicache` now calls `registerContainerizedApplicationWithInfoDictionaries:operationUUID:requestContext:saveObserver:registrationError:` (the iOS 26+ replacement for the stubbed `registerApplicationDictionary:`) and the root helper carries the three entitlements it is gated behind.
+- **Launch hardening**: private `UIImage _applicationIconImageForBundleIdentifier:format:scale:` call is now optional (respondsToSelector + @try), app-info loading is exception guarded, and `ldid` / `TrollStoreLite.app` path lookups prefer hardcoded rootless paths instead of relying on `JBROOT_PATH`.
+- **Launch probe log**: TrollStore Lite appends `main() entered` / scene / Apps tab / Settings tab checkpoints to `/var/mobile/Library/Preferences/tslite-launch.log`; the TrollStore pane in TrollTerminus now appends this log below the install log, so if it still fails the exact step is visible.
 
 ## What changed in v1.3.2
 

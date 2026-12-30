@@ -234,8 +234,22 @@ bool registerPath(NSString *path, BOOL unregister, BOOL forceSystem) {
 		}
 		[dictToRegister setObject:bundlePlugins forKey:@"_LSBundlePlugins"];
 
-		if (![workspace registerApplicationDictionary:dictToRegister]) {
-			NSLog(@"Error: Unable to register %@", path);
+		// iOS 26+: registerApplicationDictionary: is a stub that always returns NO;
+		// the real entry point is registerContainerizedApplicationWithInfoDictionaries:.
+		BOOL registered = NO;
+		NSError* regError = nil;
+		if ([workspace respondsToSelector:@selector(registerContainerizedApplicationWithInfoDictionaries:operationUUID:requestContext:saveObserver:registrationError:)]) {
+			id recordPromise = [workspace registerContainerizedApplicationWithInfoDictionaries:@[dictToRegister]
+				operationUUID:[NSUUID UUID]
+				requestContext:nil
+				saveObserver:nil
+				registrationError:&regError];
+			registered = (recordPromise != nil);
+		} else {
+			registered = [workspace registerApplicationDictionary:dictToRegister];
+		}
+		if (!registered) {
+			NSLog(@"Error: Unable to register %@: %@", path, regError);
 			NSLog(@"Used dictionary: {");
 			[dictToRegister enumerateKeysAndObjectsUsingBlock:^(NSString *key, NSObject *obj, BOOL *stop) {
 				NSLog(@"%@ = %@", key, obj);

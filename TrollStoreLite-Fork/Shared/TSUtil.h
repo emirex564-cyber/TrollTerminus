@@ -23,6 +23,7 @@
 #endif
 
 extern void chineseWifiFixup(void);
+extern void TSLLaunchLog(NSString* message);
 extern NSString *getExecutablePath(void);
 extern BOOL shouldRegisterAsUserByDefault(void);
 extern NSString* rootHelperPath(void);

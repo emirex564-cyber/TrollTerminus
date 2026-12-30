@@ -1377,8 +1377,15 @@ static BOOL DOProfileU64(NSDictionary *dict, NSString *key, uint64_t *out)
 
 - (NSString *)trollStoreInstallLog
 {
-    if (!_bootstrapper) return @"";
-    return [_bootstrapper trollStoreInstallLog];
+    NSString *log = _bootstrapper ? [_bootstrapper trollStoreInstallLog] : @"";
+    // Append TrollStore Lite's own launch probe log (written by the Lite app on
+    // every launch) so the TrollStore panel shows how far the app gets.
+    NSString *launchLog = [NSString stringWithContentsOfFile:@"/var/mobile/Library/Preferences/tslite-launch.log" encoding:NSUTF8StringEncoding error:nil];
+    if (launchLog.length > 0) {
+        if (launchLog.length > 5000) launchLog = [launchLog substringFromIndex:launchLog.length - 5000];
+        log = [log stringByAppendingFormat:@"\n--- TrollStore Lite launch log ---\n%@", launchLog];
+    }
+    return log ?: @"";
 }
 
 - (NSError *)reinstallPackageManagers

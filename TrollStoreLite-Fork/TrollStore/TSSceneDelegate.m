@@ -150,11 +150,13 @@
 	// If using a storyboard, the `window` property will automatically be initialized and attached to the scene.
 	// This delegate does not imply the connecting scene or session are new (see `application:configurationForConnectingSceneSession` instead).
 	
+	TSLLaunchLog(@"scene willConnectToSession");
 	UIWindowScene* windowScene = (UIWindowScene*)scene;
 	_window = [[UIWindow alloc] initWithWindowScene:windowScene];
 	_rootViewController = [[TSRootViewController alloc] init];
 	_window.rootViewController = _rootViewController;
 	[_window makeKeyAndVisible];
+	TSLLaunchLog(@"root VC attached, window visible");
 
 	if(connectionOptions.URLContexts.count)
 	{

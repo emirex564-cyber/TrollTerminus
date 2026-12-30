@@ -192,7 +192,7 @@ def build_app():
       'CFBundleName':'TrollTerminus Installer',
       'CFBundleLocalizations':['en'],
       'CFBundlePackageType':'APPL',
-      'CFBundleShortVersionString':'1.3.2',
+      'CFBundleShortVersionString':'1.3.3',
       'CFBundleVersion':'7',
       'LSRequiresIPhoneOS':True,
       'MinimumOSVersion':'15.0',

@@ -419,8 +419,10 @@ NSString* trollStoreAppPath()
 #ifdef TROLLSTORE_LITE
 	// TrollStore Lite 27: installed as a rootless system app at /var/jb/Applications/TrollStoreLite.app
 	// (MCMAppContainer does not return a bundle container for it, so resolve it directly first).
-	NSString* rootlessApp = JBROOT_PATH(@"/Applications/TrollStoreLite.app");
+	NSString* rootlessApp = @"/var/jb/Applications/TrollStoreLite.app";
 	if ([[NSFileManager defaultManager] fileExistsAtPath:rootlessApp]) return rootlessApp;
+	NSString* jbRootlessApp = JBROOT_PATH(@"/Applications/TrollStoreLite.app");
+	if ([[NSFileManager defaultManager] fileExistsAtPath:jbRootlessApp]) return jbRootlessApp;
 	NSString* mainBundlePath = NSBundle.mainBundle.bundlePath;
 	if (mainBundlePath.length && [mainBundlePath.pathExtension isEqualToString:@"app"] && [mainBundlePath.lastPathComponent containsString:@"TrollStore"]) return mainBundlePath;
 	NSString* containerPath = trollStorePath();

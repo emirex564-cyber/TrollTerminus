@@ -1,10 +1,7 @@
-#import "TSListControllerShared.h"
+#import <UIKit/UIKit.h>
 
-@interface TSSettingsListController : TSListControllerShared
-{
-    PSSpecifier* _installPersistenceHelperSpecifier;
-    NSString* _newerVersion;
-    NSString* _newerLdidVersion;
-    BOOL _devModeEnabled;
-}
+// Native UIKit settings screen for TrollStore Lite.
+// (The old PSListController-based version depended on the private Preferences
+// framework controllers, which are unreliable on iOS 26/27.)
+@interface TSSettingsListController : UIViewController <UITableViewDataSource, UITableViewDelegate>
 @end
